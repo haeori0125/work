@@ -152,9 +152,21 @@ export function MonthPanel({ spans: allSpans, title, titleShort, prevHref, nextH
                 className={`mc-cell${d.inMonth ? '' : ' out'}${d.isToday ? ' today' : ''}${d.date === shownPick ? ' picked' : ''}${d.date < today ? ' past' : ''}`}>
                 <button type="button" className={`mc-num${d.isSun ? ' sun' : ''}${d.isSat ? ' sat' : ''}`} onClick={() => setPicked(d.date)}
                   aria-label={`${d.dayNum}일 업무 보기`}>{d.dayNum}</button>
+                {/* 현장 강의가 맨 위. 그 주에 강의가 있으면 칸마다 같은 높이로 자리를 잡아 막대가 어긋나지 않게 */}
+                {(() => {
+                  const wk = days.slice(Math.floor(idx / 7) * 7, Math.floor(idx / 7) * 7 + 7);
+                  const rows = Math.max(0, ...wk.map((x) => x.onsite.length));
+                  // 강의도 막대도 없는 칸은 자리를 비워 두지 않는다(그날 업무가 바로 위로)
+                  if (!rows || (!d.onsite.length && !spans.some((x) => x.start <= d.date && x.end >= d.date))) return null;
+                  return (
+                    <div className="mc-onsites">
+                      {d.onsite.map((l) => lecture(l))}
+                      {Array.from({ length: rows - d.onsite.length }, (_, i) => <span key={i} className="mc-onsite-gap" aria-hidden />)}
+                    </div>
+                  );
+                })()}
                 {spanCell(d, idx)}
                 <div className="mc-items">
-                  {d.onsite.map((l) => lecture(l))}
                   {shown.map((o) => chip(o))}
                   {more > 0 && <button type="button" className="mc-more" onClick={() => setOpen(new Set(open).add(d.date))}>+{more}개</button>}
                   {expanded && d.items.length > MAX && (

@@ -1314,3 +1314,8 @@ button.os-base-cell:hover { background: var(--surface-2); }
 @media (max-width: 760px) { .mc-spans { display: none; } }
 .tags.mini .parts-tag { white-space: nowrap; }
 .parts-tag svg { flex: none; }
+/* 달력: 현장 강의는 맨 위, 줄 높이를 막대와 맞춘다 */
+.mc-onsites { display: flex; flex-direction: column; gap: 3px; }
+.mc-onsites .mc-onsite { height: 22px; padding: 0 6px; box-sizing: border-box; }
+.mc-onsite-gap { height: 22px; }
+@media (max-width: 760px) { .mc-onsites { display: none; } }
