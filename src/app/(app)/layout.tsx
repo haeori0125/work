@@ -5,7 +5,7 @@ import { getAvatarMap, getPrefs } from '@/lib/prefs';
 import { AvatarProvider } from '@/app/_ui/AvatarContext';
 import { formatKstTime, kstDate } from '@/lib/time';
 import { cookies } from 'next/headers';
-import { getPastOccurrences } from '@/lib/tasks';
+import { getPastOccurrences, isMineToFinish } from '@/lib/tasks';
 import { toOccurrenceView } from '@/lib/view';
 import { PAST_ALERT_COOKIE, requireUser } from '@/server/session';
 import { PastAlert } from './_components/PastAlert';
@@ -25,8 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // 로그인 직후면 내가 맡은 지난 업무(담당이거나, 아직 안 끝난 파트를 맡은 것)
   const justIn = (await cookies()).get(PAST_ALERT_COOKIE)?.value === '1';
   const pastMine = justIn
-    ? (await getPastOccurrences(db, kstDate(now))).map((o) => toOccurrenceView(o, kstDate(now)))
-      .filter((o) => o.assignees.includes(user.name) || o.parts.some((p) => p.assignee === user.name && p.status !== 'done'))
+    ? (await getPastOccurrences(db, kstDate(now))).filter((o) => isMineToFinish(o, user.id)).map((o) => toOccurrenceView(o, kstDate(now)))
     : [];
   const [today, prefs, avatars, requests] = await Promise.all([
     getToday(db, user.id, now), getPrefs(db, user.id), getAvatarMap(db),

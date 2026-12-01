@@ -15,7 +15,7 @@ describe('pctOfDay', () => {
 describe('toOccurrenceView', () => {
   const base = {
     taskId: 1, occurrenceKey: '2026-11-23', title: '팀 투두 페이지 완성하기', description: null,
-    kind: 'dated' as const, repeat: 'none' as const, assignees: [{ id: 1, name: '장은채' }], commentCount: 0,
+    kind: 'dated' as const, repeat: 'none' as const, assignees: [{ id: 1, name: '장은채' }], ownerIds: [1], commentCount: 0,
     lastChange: { userId: 2, userName: '이현은', at: new Date('2026-11-23T13:40:00Z') }, parts: [], dueDate: null, startDate: '2026-11-23',
   };
 

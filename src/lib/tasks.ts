@@ -42,7 +42,10 @@ export type Occurrence = {
   description: string | null;
   kind: Kind;
   repeat: Repeat;
+  /** 업무 담당 + 파트 담당(화면 표시용) */
   assignees: { id: number; name: string }[];
+  /** 업무 자체에 지정된 담당자(파트 담당 제외) */
+  ownerIds: number[];
   status: TaskStatus;
   lastChange: LastChange | null;
   commentCount: number;
@@ -203,6 +206,7 @@ async function buildOccurrences(db: Db, items: { task: TaskRow; key: string; due
       };
     });
     const assignees = assigned.filter((x) => x.taskId === task.id).map(({ id, name }) => ({ id, name }));
+    const ownerIds = assignees.map((x) => x.id);
     for (const p of myParts) if (p.assignee && !assignees.some((x) => x.id === p.assignee!.id)) assignees.push(p.assignee);
     const latestPart = myParts.map((p) => p.lastChange).filter((c): c is LastChange => !!c)
       .sort((x, y) => y.at.getTime() - x.at.getTime())[0] ?? null;
@@ -214,6 +218,7 @@ async function buildOccurrences(db: Db, items: { task: TaskRow; key: string; due
       kind: task.kind,
       repeat: task.repeat,
       assignees: assignees.sort((x, y) => x.name.localeCompare(y.name, 'ko')),
+      ownerIds,
       status: myParts.length ? deriveStatus(myParts) : st?.status ?? 'todo',
       lastChange: myParts.length ? latestPart : st ? { userId: st.userId, userName: st.userName, at: st.at } : null,
       commentCount: comments.find((c) => c.taskId === task.id && c.key === key)?.n ?? 0,
@@ -254,6 +259,19 @@ function sortOpenFirst(list: Occurrence[]): Occurrence[] {
 export async function getDayOccurrences(db: Db, date: string): Promise<Occurrence[]> {
   const rows = (await liveTasks(db)).filter((t) => occursOn(t, date));
   return sortOpenFirst(await buildOccurrences(db, rows.map((task) => ({ task, key: date }))));
+}
+
+/**
+ * 이 사람이 끝내야 하는 업무인가(지난 업무 알림 대상).
+ * 파트가 없으면 업무 담당자, 파트가 있으면 아직 안 끝난 파트를 맡은 사람.
+ * 담당자 없는 파트가 남아 있으면 업무 담당자도 해당.
+ */
+export function isMineToFinish(o: Occurrence, userId: number): boolean {
+  if (o.status === 'done') return false;
+  if (!o.parts.length) return o.ownerIds.includes(userId);
+  const open = o.parts.filter((p) => p.status !== 'done');
+  if (open.some((p) => p.assignee?.id === userId)) return true;
+  return open.some((p) => !p.assignee) && o.ownerIds.includes(userId);
 }
 
 /** 달력 막대용: 한 번짜리 기간 업무의 시작~마감(마감이 없으면 시작 주 일요일까지) */

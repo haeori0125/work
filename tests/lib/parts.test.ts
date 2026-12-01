@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '@/db/types';
 import {
-  createTask, getDayOccurrences, getOneOffStatuses, getTodayOccurrences, getWeekGoals, getPeriodSpans, reorderParts, getWeekView, getWeeklyOccurrences, listTaskDefinitions,
+  createTask, getDayOccurrences, getOneOffStatuses, getTodayOccurrences, getWeekGoals, getPeriodSpans, isMineToFinish, reorderParts, getWeekView, getWeeklyOccurrences, listTaskDefinitions,
   setPartStatus, setStatus, updateTask, type TaskInput,
 } from '@/lib/tasks';
 import { createTestDb } from '../helpers/db';
@@ -62,6 +62,22 @@ describe('period spans', () => {
     await createTask(db, admin, input({ title: '매주', kind: 'weekly', repeat: 'weekly', startDate: '2026-11-23' }));
     const spans = await getPeriodSpans(db, '2026-11-01', '2026-11-30');
     expect(spans.map((x) => [x.occ.title, x.start, x.end])).toEqual([['마감 없음', '2026-11-24', '2026-11-29'], ['홍보물', '2026-11-25', '2026-12-02']]);
+  });
+});
+
+describe('who must finish (past alert)', () => {
+  it('is the task assignee without parts, and owners of unfinished parts with parts', async () => {
+    const plain = await createTask(db, admin, input({ title: '단순', assigneeIds: [a] }));
+    const withParts = await createTask(db, admin, input({ title: '파트', assigneeIds: [admin], parts: [{ title: '1', assigneeId: a }, { title: '2', assigneeId: b }] }));
+    const occ = await getDayOccurrences(db, '2026-11-23');
+    const one = occ.find((o) => o.taskId === plain)!, two = occ.find((o) => o.taskId === withParts)!;
+    expect([isMineToFinish(one, a), isMineToFinish(one, b)]).toEqual([true, false]);
+    // 파트 둘 다 남음: a, b 해당 / 업무 담당(admin)은 파트가 다 주인이 있으니 아님
+    expect([isMineToFinish(two, a), isMineToFinish(two, b), isMineToFinish(two, admin)]).toEqual([true, true, false]);
+    // a 파트 끝냄 → a는 빠진다
+    await setPartStatus(db, a, two.parts.find((x) => x.title === '1')!.id, '2026-11-23', 'done', at('2026-11-23T05:00:00Z'));
+    const two2 = (await getDayOccurrences(db, '2026-11-23')).find((o) => o.taskId === withParts)!;
+    expect([isMineToFinish(two2, a), isMineToFinish(two2, b)]).toEqual([false, true]);
   });
 });
 
