@@ -10,10 +10,10 @@ import { runAction, type ActionResult } from './result';
 const str = (f: FormData, k: string) => String(f.get(k) ?? '');
 
 export async function loginAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
-  const asAdmin = str(form, 'mode') === 'admin';
+  // 멤버·관리자 구분 없이 같은 칸으로 로그인하고 모두 홈으로. 권한은 계정에 저장된 역할을 따른다
   const result = await runAction(async () => {
     const res = await login(await getDb(), {
-      name: str(form, 'name'), password: str(form, 'password'), asAdmin, now: new Date(),
+      name: str(form, 'name'), password: str(form, 'password'), asAdmin: false, now: new Date(),
     });
     (await cookies()).set(SESSION_COOKIE, res.token, {
       httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production',
@@ -23,7 +23,7 @@ export async function loginAction(_prev: ActionResult, form: FormData): Promise<
     (await cookies()).set(PAST_ALERT_COOKIE, '1', { sameSite: 'lax', path: '/', maxAge: 600 });
   });
   if (result?.error) return result;
-  redirect(asAdmin ? '/admin/tasks' : '/');
+  redirect('/');
 }
 
 export async function signupAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {

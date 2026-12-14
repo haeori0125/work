@@ -2,7 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function login(page: Page, name: string, password: string, admin = false) {
   await page.goto('/login');
-  if (admin) await page.getByRole('tab', { name: '관리자' }).click();
   await page.getByLabel('이름').fill(name);
   await page.getByLabel('비밀번호').fill(password);
   await page.locator('form button.btn.primary').click();
@@ -23,7 +22,8 @@ test('admin creates a task, approves a member, member completes it and admin see
 
   // 관리자: 오늘 날짜 일회성 업무 등록
   await login(page, '운영자', 'pw1234', true);
-  await expect(page).toHaveURL(/\/admin\/tasks/);
+  // 로그인하면 모두 홈으로 간다 → 업무 관리로 이동
+  await page.goto('/admin/tasks');
   await page.getByLabel('제목').fill('매장 오픈 준비');
   await page.getByRole('button', { name: '업무 추가' }).click();
   await expect(page.locator('.toast', { hasText: '등록되었습니다' })).toBeVisible();

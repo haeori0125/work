@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test';
 
 test('editing a weekly task keeps it weekly and keeps its parts', async ({ page }) => {
   await page.goto('/login');
-  await page.getByRole('tab', { name: '관리자' }).click();
   await page.getByLabel('이름').fill('운영자');
   await page.getByLabel('비밀번호').fill('pw1234');
   await page.locator('form button.btn.primary').click();
-  await page.waitForURL(/admin\/tasks/);
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+  await page.goto('/admin/tasks');
 
   await page.getByLabel('제목').fill('[DB] 어법파트 통일하기');
   await page.getByLabel('기간 업무 (기간 안에)').check();
