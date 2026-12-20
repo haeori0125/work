@@ -1,22 +1,29 @@
 import { getDb } from '@/db';
-import { DateField } from '@/app/_ui/DateField';
+import Link from 'next/link';
 import { listDays } from '@/lib/attendance';
-import { addDays, formatDateLabel, formatDuration, formatKstTime, kstDate } from '@/lib/time';
+import { monthRange, shiftMonth } from '@/lib/month';
+import { formatDateLabel, formatDuration, formatKstTime, kstDate } from '@/lib/time';
 import { requireAdmin } from '@/server/session';
 import { listActiveMembers } from '@/lib/members';
 import { getPrefs } from '@/lib/prefs';
 import { MemberFilter } from './MemberFilter';
 import { DayRows } from './DayRows';
 
-const isDate = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
-
-export default async function AdminAttendancePage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string; who?: string }> }) {
+export default async function AdminAttendancePage({ searchParams }: { searchParams: Promise<{ month?: string; who?: string }> }) {
   const admin = await requireAdmin();
   const now = new Date();
   const sp = await searchParams;
   const today = kstDate(now);
-  const from = isDate(sp.from) ? sp.from! : addDays(today, -6);
-  const to = isDate(sp.to) ? sp.to! : today;
+  // 달 단위로 본다: ?month=YYYY-MM (없거나 틀리면 이번 달)
+  const thisMonth = today.slice(0, 7);
+  const month = sp.month && monthRange(sp.month) ? sp.month : thisMonth;
+  const { from, to } = monthRange(month)!;
+  const link = (m: string) => {
+    const q = new URLSearchParams();
+    if (m !== thisMonth) q.set('month', m);
+    if (sp.who !== undefined) q.set('who', sp.who);
+    return q.size ? `/admin/attendance?${q}` : '/admin/attendance';
+  };
   const db = await getDb();
   const [all, members, prefs] = await Promise.all([listDays(db, { from, to, now }), listActiveMembers(db), getPrefs(db, admin.id)]);
   // 주소에 who가 없으면 계정에 저장한 필터, 있으면(빈 값 = 전체) 그대로
@@ -30,13 +37,14 @@ export default async function AdminAttendancePage({ searchParams }: { searchPara
     <section className="panel">
       <div className="panel-head"><h2>출퇴근 기록</h2><span className="count" style={{ fontSize: 14 }}>{days.length}건</span><MemberFilter members={names} selected={who} saved={prefs.attendanceFilter ?? []} /></div>
       <div className="panel-body stack">
-        <form className="row">
-          <DateField name="from" defaultValue={from} aria-label="시작일" />
-          <span>~</span>
-          <DateField name="to" defaultValue={to} aria-label="종료일" />
-          {sp.who !== undefined && <input type="hidden" name="who" value={who.join(',')} />}
-          <button className="btn small">조회</button>
-        </form>
+        <div className="nav-group">
+          <div className="week-nav">
+            <Link className="arrow" href={link(shiftMonth(month, -1))} scroll={false} aria-label="지난달">‹</Link>
+            <span className="sub">{month.slice(0, 4)}년 {Number(month.slice(5))}월</span>
+            <Link className="arrow" href={link(shiftMonth(month, 1))} scroll={false} aria-label="다음 달">›</Link>
+          </div>
+          {month !== thisMonth && <Link className="btn small soft" href={link(thisMonth)} scroll={false}>이번 달</Link>}
+        </div>
         {days.length === 0 ? <p className="muted">기록이 없습니다</p> : (
           <div className="table-wrap">
             <table className="seg-table">
