@@ -244,6 +244,14 @@ function weeklyKey(task: TaskRow, weekStart: string): string {
   return task.repeat === 'none' ? weekStartOf(task.startDate) : weekStart;
 }
 
+/** 한 번만 하는 업무 하나의 지금 상태(슬랙 메시지용). 지워졌거나 반복 업무면 null */
+export async function getOneOffOccurrence(db: Db, taskId: number): Promise<Occurrence | null> {
+  const [task] = await db.select().from(tasks).where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)));
+  if (!task || task.repeat !== 'none') return null;
+  const [occ] = await buildOccurrences(db, [{ task, key: task.kind === 'dated' ? task.startDate : weeklyKey(task, task.startDate) }]);
+  return occ ?? null;
+}
+
 /** 한 번만 하는 업무의 지금 상태(관리 화면 목록용). 반복 업무는 회차마다 달라서 빠진다 */
 export async function getOneOffStatuses(db: Db): Promise<Map<number, TaskStatus>> {
   const once = (await liveTasks(db)).filter((t) => t.repeat === 'none');

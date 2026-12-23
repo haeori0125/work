@@ -1319,3 +1319,10 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .mc-onsites .mc-onsite { height: 22px; padding: 0 6px; box-sizing: border-box; }
 .mc-onsite-gap { height: 22px; }
 @media (max-width: 760px) { .mc-onsites { display: none; } }
+/* 설정: 슬랙 연결 */
+.set-slack { display: flex; flex-direction: column; gap: 10px; }
+.slack-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.slack-ok { font-weight: 700; color: var(--ink); }
+.slack-code { display: flex; flex-direction: column; gap: 8px; }
+.slack-line { display: flex; align-items: center; gap: 8px; }
+.slack-line code { flex: 1; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 16px; font-weight: 700; letter-spacing: .04em; }

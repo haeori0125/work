@@ -1,0 +1,68 @@
+# 슬랙 연동 설정 (`/task`)
+
+슬랙에서 `/task 할 일`로 Team Task 업무를 등록하고, 봇이 올린 메시지의 **완료** 버튼으로 체크하는 기능입니다.
+
+## 1. 슬랙 앱 만들기 (한 번만)
+
+1. https://api.slack.com/apps 에서 **Create New App → From a manifest**를 누릅니다.
+2. 워크스페이스를 고르고, 아래 내용을 **YAML** 칸에 붙여 넣습니다.
+   - 사이트 주소가 다르면 `ineedcaffeine-sunduck.vercel.app` 두 곳을 바꿔 주세요.
+3. **Create**를 누르고 **Install to Workspace**를 누릅니다.
+   - 워크스페이스 관리자 승인이 필요하면 승인을 요청합니다.
+
+```yaml
+display_information:
+  name: Team Task
+  description: 슬랙에서 Team Task 업무를 등록하고 체크해요
+features:
+  bot_user:
+    display_name: Team Task
+    always_online: true
+  slash_commands:
+    - command: /task
+      url: https://ineedcaffeine-sunduck.vercel.app/api/slack/commands
+      description: Team Task에 업무 등록
+      usage_hint: "할 일 | 연결 123456 | 도움말"
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - commands
+      - chat:write
+      - chat:write.public
+      - im:write
+settings:
+  interactivity:
+    is_enabled: true
+    request_url: https://ineedcaffeine-sunduck.vercel.app/api/slack/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+## 2. Vercel에 키 넣기
+
+Vercel 프로젝트 → **Settings → Environment Variables**에 아래 두 값을 넣고 다시 배포합니다.
+
+| 이름 | 어디서 찾나 |
+|---|---|
+| `SLACK_SIGNING_SECRET` | 슬랙 앱 → **Basic Information → App Credentials → Signing Secret** |
+| `SLACK_BOT_TOKEN` | 슬랙 앱 → **OAuth & Permissions → Bot User OAuth Token** (`xoxb-`로 시작) |
+| `SITE_URL` (선택) | 사이트 주소. 비우면 들어온 요청 주소를 씁니다 |
+
+## 3. 사람마다 계정 연결 (한 사람당 한 번)
+
+1. Team Task → **설정 → 슬랙 연결 → 연결 코드 받기**를 누릅니다.
+2. 슬랙 아무 채널에서 `/task 연결 123456`을 입력합니다. 코드는 10분 동안 쓸 수 있어요.
+
+## 쓰는 법
+
+- `/task 할 일`: 등록 창이 열려요. 담당자, 날짜 업무 또는 기간 업무(마감일)를 고르고 **등록**을 누르면 돼요.
+  - **관리자**가 등록하면 바로 업무가 되고, 그 채널에 봇이 메시지를 올려요. 메시지에는 **완료**와 **열기** 버튼이 있어요.
+  - **멤버**가 등록하면 사이트와 같게 **업무 요청**(관리자 승인 대기)이 돼요.
+- 메시지의 **완료**를 누르면 Team Task에서도 체크돼요. **되돌리기**로 취소할 수 있어요.
+- Team Task 화면에서 체크하거나 되돌려도 슬랙 메시지가 같이 바뀌어요.
+- 파트가 있는 업무는 슬랙에서 체크하지 않고 **열기**로 Team Task에서 파트마다 체크해요.
+- `/task 도움말`, `/task 해제`(연결 끊기)도 있어요.
+- 비공개 채널이라면 `/invite @Team Task`로 봇을 초대해 주세요. 초대하지 않으면 메시지가 봇과의 개인 대화로 와요.
+- 슬랙 명령어는 스레드 안에서는 쓸 수 없어요(슬랙 제한).

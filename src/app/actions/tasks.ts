@@ -8,6 +8,9 @@ import { getStatusHistory, getTaskOrigin, reorderParts, setPartStatus, setStatus
 import { formatDateLabel, kstDate } from '@/lib/time';
 import { STATUS_LABEL, STATUSES, formatWhen, toNoteView, type NoteView } from '@/lib/view';
 import { requireActionUser } from '@/server/session';
+import { syncSlackLater } from '@/server/slack-route';
+import { eq } from 'drizzle-orm';
+import { taskParts } from '@/db/schema';
 import { runAction, type ActionResult } from './result';
 
 export async function setStatusAction(taskId: number, occurrenceKey: string, status: TaskStatus): Promise<ActionResult> {
@@ -15,6 +18,7 @@ export async function setStatusAction(taskId: number, occurrenceKey: string, sta
     const user = await requireActionUser();
     if (!STATUSES.includes(status)) throw new AppError('invalid', '잘못된 상태입니다');
     await setStatus(await getDb(), user.id, taskId, occurrenceKey, status, new Date());
+    syncSlackLater(taskId);
     revalidatePath('/');
   });
 }
@@ -23,7 +27,9 @@ export async function setPartStatusAction(partId: number, occurrenceKey: string,
   return runAction(async () => {
     const user = await requireActionUser();
     if (!STATUSES.includes(status)) throw new AppError('invalid', '잘못된 상태입니다');
-    await setPartStatus(await getDb(), user.id, partId, occurrenceKey, status, new Date());
+    const db = await getDb();
+    await setPartStatus(db, user.id, partId, occurrenceKey, status, new Date());
+    syncSlackLater(async () => (await db.select({ t: taskParts.taskId }).from(taskParts).where(eq(taskParts.id, partId)))[0]?.t ?? null);
     revalidatePath('/');
   });
 }

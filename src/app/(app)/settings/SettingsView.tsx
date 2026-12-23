@@ -23,7 +23,7 @@ function paint(p: Prefs) {
   }
 }
 
-export function SettingsView({ initial, name }: { initial: Prefs; name: string }) {
+export function SettingsView({ initial, name, extra }: { initial: Prefs; name: string; extra?: React.ReactNode }) {
   // 고치는 동안은 화면에만 미리 보여 주고, '저장'을 눌러야 계정에 저장된다
   const [prefs, setPrefs] = useState(initial);
   const [saved, setSaved] = useState(initial);
@@ -58,6 +58,7 @@ export function SettingsView({ initial, name }: { initial: Prefs; name: string }
   return (
     <div className="settings">
       <ProfilePanel name={name} avatar={prefs.avatar} save={save} />
+      {extra}
       <ThemePanel prefs={prefs} preview={(p) => setPrefs({ ...prefs, ...p })} save={save} />
       <section className="panel set-card" aria-labelledby="h-week">
         <h2 id="h-week">위클리 시작 요일</h2>

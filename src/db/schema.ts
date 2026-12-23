@@ -10,7 +10,16 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   role: text('role', { enum: ['member', 'admin'] }).notNull().default('member'),
   status: text('status', { enum: ['pending', 'active', 'disabled'] }).notNull().default('pending'),
+  /** 연결된 슬랙 계정(U로 시작하는 id). /task 를 쓴 사람이 누구인지 찾는다 */
+  slackUserId: text('slack_user_id').unique(),
   createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+/** 슬랙 연결용 일회용 코드: 설정에서 받아 슬랙에 `/task 연결 코드` 로 입력 */
+export const slackLinkCodes = pgTable('slack_link_codes', {
+  code: text('code').primaryKey(),
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  expiresAt: ts('expires_at').notNull(),
 });
 
 export const sessions = pgTable('sessions', {
@@ -45,6 +54,9 @@ export const tasks = pgTable('tasks', {
   endDate: text('end_date'),
   /** 한 번만 하는 주간 업무의 정확한 마감일 (YYYY-MM-DD) */
   dueDate: text('due_date'),
+  /** 슬랙에서 만든 업무: 봇이 올린 메시지(완료하면 그 메시지를 고친다) */
+  slackChannel: text('slack_channel'),
+  slackTs: text('slack_ts'),
   createdBy: integer('created_by').notNull().references(() => users.id),
   createdAt: ts('created_at').notNull().defaultNow(),
   deletedAt: ts('deleted_at'),

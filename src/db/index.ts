@@ -6,7 +6,8 @@ export type { Db };
 
 const MIGRATIONS = path.join(process.cwd(), 'drizzle');
 
-let dbPromise: Promise<Db> | null = null;
+// 프로세스 전체에서 연결 하나만(개발 서버는 페이지와 API 주소를 따로 묶어서, 모듈 변수만으로는 둘이 생긴다)
+const g = globalThis as { __teamTaskDb?: Promise<Db> };
 
 async function connect(): Promise<Db> {
   const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
@@ -28,6 +29,6 @@ async function connect(): Promise<Db> {
 }
 
 export function getDb(): Promise<Db> {
-  dbPromise ??= connect();
-  return dbPromise;
+  g.__teamTaskDb ??= connect();
+  return g.__teamTaskDb;
 }

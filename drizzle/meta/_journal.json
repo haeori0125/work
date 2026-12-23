@@ -169,6 +169,13 @@
       "when": 1795606391226,
       "tag": "0023_request_edit_of",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798015317516,
+      "tag": "0024_slack",
+      "breakpoints": true
     }
   ]
 }
