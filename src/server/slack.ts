@@ -329,20 +329,24 @@ export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
   const today = kstDate(ctx.now);
   const people = await ctx.db.select({ id: users.id, slack: users.slackUserId }).from(users)
     .where(and(isNotNull(users.slackUserId), eq(users.status, 'active')));
-  if (!people.length) return 0;
+  if (!people.length) { console.log('[slack digest] 슬랙을 연결한 사람이 없어요'); return 0; }
   const [todayList, pastList] = await Promise.all([getTodayOccurrences(ctx.db, today), getPastOccurrences(ctx.db, today)]);
   const when = (o: Occurrence) => (o.kind === 'weekly' && o.dueDate ? `~${formatDateLabel(o.dueDate)}` : formatDateLabel(o.kind === 'weekly' ? o.startDate : o.occurrenceKey));
-  let sent = 0;
+  let sent = 0, withTasks = 0;
+  const failed: string[] = [];
   for (const p of people) {
     const mine = (list: Occurrence[]) => list.filter((o) => isMineToFinish(o, p.id)).map((o) => ({ title: o.title, when: when(o) }));
     const t = mine(todayList), past = mine(pastList);
     if (!t.length && !past.length) continue;
+    withTasks += 1;
     const msg = buildDigest({ dateLabel: `${formatDateLabel(today)} 저녁`, today: t, past, siteUrl: ctx.siteUrl });
     try {
       const r = await ctx.slack.call('chat.postMessage', { channel: p.slack, ...msg });
-      if (r.ok) sent += 1; else console.warn('[slack digest]', p.id, r.error);
-    } catch (e) { console.error('[slack digest]', p.id, e); } // 한 사람이 실패해도 다음 사람은 보낸다
+      if (r.ok) sent += 1; else failed.push(String(r.error));
+    } catch (e) { failed.push(e instanceof Error ? e.message : String(e)); } // 한 사람이 실패해도 다음 사람은 보낸다
   }
+  // Vercel 기록에서 한 줄로 확인: 연결한 사람 / 남은 업무가 있는 사람 / 보낸 수 / 실패 이유
+  console.log(`[slack digest] 연결 ${people.length}명 · 남은 업무 있는 사람 ${withTasks}명 · 보냄 ${sent}명${failed.length ? ` · 실패: ${failed.join(', ')}` : ''}`);
   return sent;
 }
 
