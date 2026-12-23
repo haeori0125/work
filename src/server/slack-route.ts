@@ -14,9 +14,11 @@ export async function handleSlack(req: Request, run: (body: string, ctx: SlackCt
   }
   const slack = slackFromEnv();
   if (!slack) return Response.json({ response_type: 'ephemeral', text: 'Team Task에 슬랙 봇 토큰(SLACK_BOT_TOKEN)이 아직 설정되지 않았어요.' });
-  const ctx: SlackCtx = { db: await getDb(), slack, now, siteUrl: siteUrlOf(req) };
+  // 데이터베이스는 슬랙에 답한 뒤에 연다(서버가 깨어나는 첫 요청도 3초 안에 답하도록).
+  // 바로 답하는 부분(도움말·입력 오류)은 데이터베이스를 쓰지 않는다
+  const ctx: SlackCtx = { db: null as unknown as SlackCtx['db'], slack, now, siteUrl: siteUrlOf(req) };
   const { reply, later } = run(body, ctx);
-  if (later) after(later);
+  if (later) after(async () => { ctx.db = await getDb(); await later(); });
   return reply ? Response.json(reply) : new Response(null, { status: 200 });
 }
 
