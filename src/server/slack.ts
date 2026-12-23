@@ -173,7 +173,7 @@ export async function syncSlackMessage(ctx: SlackCtx, taskId: number): Promise<v
 
 // ── 진짜 슬랙 ─────────────────────────────────────────────
 export function slackFromEnv(): SlackClient | null {
-  const token = process.env.SLACK_BOT_TOKEN;
+  const token = process.env.SLACK_BOT_TOKEN?.trim();
   if (!token) return null;
   return {
     call: async (method, body) => {

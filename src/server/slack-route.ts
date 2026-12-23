@@ -8,8 +8,13 @@ import { siteUrlOf, slackFromEnv, syncSlackMessage, type Handled, type SlackCtx 
 export async function handleSlack(req: Request, run: (body: string, ctx: SlackCtx) => Handled): Promise<Response> {
   const body = await req.text();
   const now = new Date();
-  const secret = process.env.SLACK_SIGNING_SECRET ?? '';
+  // 복사할 때 딸려 온 앞뒤 공백·줄바꿈은 지운다
+  const secret = (process.env.SLACK_SIGNING_SECRET ?? '').trim();
   if (!verifySlackSignature(secret, req.headers.get('x-slack-request-timestamp'), body, req.headers.get('x-slack-signature'), now)) {
+    // Vercel 기록에서 원인을 알 수 있게(값 자체는 남기지 않는다)
+    if (!secret) console.error('[slack] 401: SLACK_SIGNING_SECRET이 이 배포에 없어요(Production에 넣고 다시 배포)');
+    else if (!req.headers.get('x-slack-signature')) console.warn('[slack] 401: 슬랙 서명이 없는 요청');
+    else console.warn(`[slack] 401: 서명이 맞지 않아요(Signing Secret 값 확인, 지금 값 길이 ${secret.length}자)`);
     return new Response('invalid signature', { status: 401 });
   }
   const slack = slackFromEnv();
