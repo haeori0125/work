@@ -39,7 +39,9 @@ export const HELP_TEXT = [
   '관리자가 등록하면 바로 업무가 되고, 멤버가 등록하면 관리자 승인을 기다리는 요청이 돼요.',
 ].join('\n');
 
-export type ModalMeta = { channel: string; asRequest: boolean };
+/** parts: 창에 보이는 파트 줄 수(파트 추가·빼기 버튼으로 바뀐다) */
+export type ModalMeta = { channel: string; asRequest: boolean; parts?: number };
+export const MAX_PARTS = 10;
 
 /** 업무 등록 창. 제목은 명령어 뒤에 쓴 글자로 채운다 */
 export function buildTaskModal(opts: {
@@ -87,6 +89,26 @@ export function buildTaskModal(opts: {
         type: 'input', block_id: 'desc', optional: true, label: { type: 'plain_text', text: '설명' },
         element: { type: 'plain_text_input', action_id: 'v', multiline: true, max_length: 2000 },
       },
+      // 파트: 나눠서 맡기기. 파트마다 이름과 담당 한 사람
+      { type: 'divider' },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: '*파트* (선택) · 일을 나눠서 맡길 때 파트마다 담당을 정해요. 파트가 있으면 파트를 다 끝내야 업무가 완료돼요.' }] },
+      ...Array.from({ length: Math.min(opts.meta.parts ?? 0, MAX_PARTS) }, (_, i) => [
+        {
+          type: 'input', block_id: `part${i}`, optional: true, label: { type: 'plain_text', text: `파트 ${i + 1}` },
+          element: { type: 'plain_text_input', action_id: 'v', max_length: 100, placeholder: { type: 'plain_text', text: '예: 교육청 DB' } },
+        },
+        {
+          type: 'input', block_id: `partwho${i}`, optional: true, label: { type: 'plain_text', text: `파트 ${i + 1} 담당` },
+          element: { type: 'static_select', action_id: 'v', placeholder: { type: 'plain_text', text: '담당 고르기' }, options },
+        },
+      ]).flat(),
+      {
+        type: 'actions', block_id: 'parts_ctl',
+        elements: [
+          ...((opts.meta.parts ?? 0) < MAX_PARTS ? [{ type: 'button', action_id: 'add_part', text: { type: 'plain_text', text: '+ 파트 추가' } }] : []),
+          ...((opts.meta.parts ?? 0) > 0 ? [{ type: 'button', action_id: 'remove_part', text: { type: 'plain_text', text: '− 마지막 파트 빼기' } }] : []),
+        ],
+      },
     ],
   };
 }
@@ -109,11 +131,16 @@ export function readTaskModal(state: ViewState): { input: TaskInput } | { errors
   if (kind === 'dated' && due) errors.due = '마감일은 기간 업무에만 써요. 비우거나 기간 업무로 바꿔 주세요';
   if (Object.keys(errors).length) return { errors };
   const assigneeIds = (v('who')?.selected_options ?? []).map((o) => Number(o.value)).filter((n) => Number.isInteger(n));
+  // 파트: 이름을 적은 줄만(담당은 없어도 된다)
+  const parts = Array.from({ length: MAX_PARTS }, (_, i) => ({
+    title: (v(`part${i}`)?.value ?? '').trim(),
+    who: Number(v(`partwho${i}`)?.selected_option?.value),
+  })).filter((x) => x.title).map((x) => ({ title: x.title, assigneeId: Number.isInteger(x.who) ? x.who : null }));
   const description = (v('desc')?.value ?? '').trim() || null;
   return {
     input: {
       title, description, kind, repeat: 'none', weekdays: [], startDate: date, endDate: null,
-      dueDate: kind === 'weekly' ? due : null, assigneeIds,
+      dueDate: kind === 'weekly' ? due : null, assigneeIds, ...(parts.length ? { parts } : {}),
     },
   };
 }
@@ -128,6 +155,8 @@ export function whenLabel(input: Pick<TaskInput, 'kind' | 'startDate' | 'dueDate
 export function buildTaskMessage(opts: {
   taskId: number; title: string; when: string; assignees: string[]; createdBy: string; siteUrl: string;
   done?: { by: string; at: string } | null; hasParts?: boolean;
+  /** 파트 목록(이름 · 담당 · 끝냈는지) */
+  parts?: { title: string; assignee: string | null; done: boolean }[];
 }) {
   const who = opts.assignees.length ? opts.assignees.join(', ') : '담당 없음';
   const head = opts.done ? `✅ ~${esc(opts.title)}~` : `📌 *${esc(opts.title)}*`;
@@ -142,10 +171,17 @@ export function buildTaskMessage(opts: {
     text: `${opts.done ? '✅' : '📌'} ${opts.title}`,
     blocks: [
       { type: 'section', text: { type: 'mrkdwn', text: `${head}\n담당 ${esc(who)} · ${opts.when}` } },
+      ...(opts.parts?.length ? [{
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: opts.parts.map((x) => `${x.done ? '✅' : '◻️'} ${x.done ? `~${esc(x.title)}~` : esc(x.title)} · ${esc(x.assignee ?? '담당 없음')}`).join('\n'),
+        },
+      }] : []),
       {
         type: 'context', elements: [{
           type: 'mrkdwn',
-          text: opts.done ? `${esc(opts.done.by)} 님이 ${opts.done.at}에 완료 · ${esc(opts.createdBy)} 님이 등록` : `${esc(opts.createdBy)} 님이 업무로 등록했어요${opts.hasParts ? ' · 파트는 Team Task에서 체크해요' : ''}`,
+          text: opts.done ? `${esc(opts.done.by)} 님이 ${opts.done.at}에 완료${opts.hasParts ? '(파트 모두 끝)' : ''} · ${esc(opts.createdBy)} 님이 등록` : `${esc(opts.createdBy)} 님이 업무로 등록했어요${opts.hasParts ? ' · 파트는 Team Task에서 체크해요' : ''}`,
         }],
       },
       { type: 'actions', elements: actions },

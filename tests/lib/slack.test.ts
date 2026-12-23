@@ -50,6 +50,16 @@ describe('modal', () => {
     const r = readTaskModal(st({ title: { value: '자료' }, kind: { selected_option: { value: 'weekly' } }, date: { selected_date: '2026-12-21' }, due: { selected_date: '2026-12-25' }, desc: { value: '메모' } }));
     expect('input' in r && [r.input.kind, r.input.dueDate, r.input.description]).toEqual(['weekly', '2026-12-25', '메모']);
   });
+  it('adds part rows and reads named parts with their assignee', () => {
+    const m = buildTaskModal({ title: '', today: '2026-12-23', members: [{ id: 1, name: '민지' }], me: 1, meta: { channel: 'C1', asRequest: false, parts: 2 } });
+    const ids = (m.blocks as { block_id?: string }[]).map((b) => b.block_id).filter(Boolean);
+    expect(ids).toEqual(expect.arrayContaining(['part0', 'partwho0', 'part1', 'partwho1', 'parts_ctl']));
+    const r = readTaskModal(st({
+      title: { value: 'DB' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-24' },
+      part0: { value: '교육청 DB' }, partwho0: { selected_option: { value: '1' } }, part1: { value: '  ' }, part2: { value: '평가원 DB' },
+    }));
+    expect('input' in r && r.input.parts).toEqual([{ title: '교육청 DB', assigneeId: 1 }, { title: '평가원 DB', assigneeId: null }]);
+  });
   it('points at the wrong field', () => {
     expect(readTaskModal(st({ title: { value: '' }, kind: { selected_option: { value: 'weekly' } }, date: { selected_date: '2026-12-25' }, due: { selected_date: '2026-12-21' } })))
       .toEqual({ errors: { title: '할 일을 적어 주세요', due: '마감일이 시작일보다 빨라요' } });
@@ -67,6 +77,9 @@ describe('message', () => {
     expect((open.blocks[0] as { text: { text: string } }).text.text).toContain('검수 &lt;급함&gt;');
     expect(ids(buildTaskMessage({ ...base, done: { by: '민지', at: '12/24 15:00' } }))).toEqual(['task_undo', 'task_open']);
     expect(ids(buildTaskMessage({ ...base, hasParts: true }))).toEqual(['task_open']);
+    const withParts = buildTaskMessage({ ...base, hasParts: true, parts: [{ title: '교육청', assignee: '민지', done: true }, { title: '평가원', assignee: null, done: false }] });
+    expect((withParts.blocks[1] as { text: { text: string } }).text.text).toBe('✅ ~교육청~ · 민지\n◻️ 평가원 · 담당 없음');
+    expect((withParts.blocks.at(-1) as { elements: { action_id: string }[] }).elements.map((e) => e.action_id)).toEqual(['task_open']);
   });
 });
 

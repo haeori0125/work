@@ -7,7 +7,7 @@ import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
 import { createRequest } from '@/lib/requests';
 import {
-  HELP_TEXT, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  HELP_TEXT, MAX_PARTS, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import { createTask, getOneOffOccurrence, setStatus, type Occurrence } from '@/lib/tasks';
@@ -77,7 +77,7 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
 type Payload = {
   type: string;
   user: { id: string };
-  view?: { callback_id: string; private_metadata: string; state: { values: Parameters<typeof readTaskModal>[0] } };
+  view?: { id?: string; hash?: string; callback_id: string; private_metadata: string; state: { values: Parameters<typeof readTaskModal>[0] } };
   actions?: { action_id: string; value?: string }[];
   response_url?: string;
   channel?: { id: string };
@@ -90,6 +90,26 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
     if ('errors' in read) return { reply: { response_action: 'errors', errors: read.errors } };
     const meta = JSON.parse(p.view.private_metadata || '{}') as ModalMeta;
     return { reply: null, later: () => submitTask(p.user.id, meta.channel, read.input, ctx) };
+  }
+  if (p.type === 'block_actions' && p.view?.callback_id === 'task_create') {
+    // 등록 창의 '+ 파트 추가' / '− 마지막 파트 빼기': 줄 수를 바꿔 창을 다시 그린다(적어 둔 내용은 슬랙이 지켜 준다)
+    const id = p.actions?.[0]?.action_id;
+    if (id === 'add_part' || id === 'remove_part') {
+      const view = p.view;
+      return {
+        reply: null,
+        later: async () => {
+          const meta = JSON.parse(view.private_metadata || '{}') as ModalMeta;
+          const parts = Math.max(0, Math.min(MAX_PARTS, (meta.parts ?? 0) + (id === 'add_part' ? 1 : -1)));
+          const user = await findUserBySlack(ctx.db, p.user.id);
+          const members = await listActiveMembers(ctx.db);
+          const title = view.state.values.title?.v?.value ?? '';
+          const next = buildTaskModal({ title, today: kstDate(ctx.now), members, me: user?.id ?? null, meta: { ...meta, parts } });
+          await ctx.slack.call('views.update', { view_id: view.id, hash: view.hash, view: next });
+        },
+      };
+    }
+    return { reply: null };
   }
   if (p.type === 'block_actions') {
     const act = p.actions?.[0];
@@ -120,7 +140,7 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
     const occ = await getOneOffOccurrence(ctx.db, taskId);
     const msg = buildTaskMessage({
       taskId, title: input.title, when: whenLabel(input), assignees: occ?.assignees.map((a) => a.name) ?? [],
-      createdBy: user.name, siteUrl: ctx.siteUrl,
+      createdBy: user.name, siteUrl: ctx.siteUrl, hasParts: !!occ?.parts.length, parts: partsOf(occ),
     });
     // 채널에 올리고, 나중에 완료되면 고칠 수 있게 위치를 남긴다
     let posted = channel ? await ctx.slack.call('chat.postMessage', { channel, ...msg }) : { ok: false, error: 'no_channel' };
@@ -133,6 +153,8 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
     }
   } catch (e) { await tellUser(ctx, channel, slackUser, errText(e)); }
 }
+
+const partsOf = (o: Occurrence | null) => o?.parts.map((x) => ({ title: x.title, assignee: x.assignee?.name ?? null, done: x.status === 'done' })) ?? [];
 
 const keyOf = (o: Pick<Occurrence, 'kind' | 'startDate'>) => (o.kind === 'dated' ? o.startDate : weekStartOf(o.startDate));
 
@@ -158,7 +180,7 @@ async function taskMessage(ctx: SlackCtx, taskId: number) {
   const ch = occ.lastChange;
   return buildTaskMessage({
     taskId, title: occ.title, when: whenLabel(occ), assignees: occ.assignees.map((a) => a.name), createdBy: row?.by ?? '',
-    siteUrl: ctx.siteUrl, hasParts: occ.parts.length > 0 && occ.status !== 'done',
+    siteUrl: ctx.siteUrl, hasParts: occ.parts.length > 0, parts: partsOf(occ),
     done: occ.status === 'done' && ch ? { by: ch.userName, at: `${Number(kstDate(ch.at).slice(5, 7))}/${Number(kstDate(ch.at).slice(8))} ${formatKstTime(ch.at)}` } : null,
   });
 }

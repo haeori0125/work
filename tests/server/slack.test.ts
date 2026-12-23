@@ -100,6 +100,25 @@ describe('slack /task', () => {
     expect(calls[0]).toMatchObject({ method: 'chat.update', body: { channel: 'C1', ts: '111.222' } });
   });
 
+  it('adds a part row in the open modal, and a task with parts lists them in the message', async () => {
+    const view = { id: 'V1', hash: 'H1', callback_id: 'task_create', private_metadata: JSON.stringify({ channel: 'C1', asRequest: false }), state: { values: state({ title: { value: 'DB 정리' } }) } };
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UADMIN' }, view, actions: [{ action_id: 'add_part' }] } as never, ctx));
+    expect(calls[0]).toMatchObject({ method: 'views.update', body: { view_id: 'V1', hash: 'H1' } });
+    const updated = calls[0].body.view as { private_metadata: string; blocks: { block_id?: string }[] };
+    expect(JSON.parse(updated.private_metadata).parts).toBe(1);
+    expect(updated.blocks.some((b) => b.block_id === 'part0')).toBe(true);
+    calls = [];
+    await run(onInteraction(submit('UADMIN', {
+      title: { value: 'DB 정리' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-23' },
+      part0: { value: '교육청' }, partwho0: { selected_option: { value: String(member) } },
+    }) as never, ctx));
+    const [t] = await db.select().from(tasks);
+    expect((await getOneOffOccurrence(db, t.id))?.parts.map((x) => [x.title, x.assignee?.name])).toEqual([['교육청', '민지']]);
+    const posted = calls[0].body as { blocks: { type: string; text?: { text: string }; elements?: { action_id: string }[] }[] };
+    expect(posted.blocks[1].text!.text).toContain('교육청 · 민지');
+    expect(posted.blocks.at(-1)!.elements!.map((e) => e.action_id)).toEqual(['task_open']);
+  });
+
   it('falls back to a DM when the bot is not in the channel', async () => {
     ctx.slack = fake({ 'chat.postMessage': { ok: false, error: 'not_in_channel' } });
     await run(onInteraction(submit('UADMIN', { title: { value: '검수' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-23' } }) as never, ctx));
