@@ -5,7 +5,7 @@ import type { Db } from '@/db/types';
 import { listPendingRequests } from '@/lib/requests';
 import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
-import { notifyAssigned, onCommand, onInteraction, sendDailyDigest, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
+import { notifyAssigned, onCommand, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
@@ -191,5 +191,19 @@ describe('slack /task', () => {
     expect(all).toContain('오늘 것');
     expect(all).toContain('어제 것');
     expect(all).not.toContain('끝낸 것');
+  });
+
+  it('posts today\'s team tasks to the channel in the morning, mentioning linked assignees', async () => {
+    expect(await sendMorningPost(ctx, 'CGEN')).toBe(0); // 오늘 할 일이 없으면 안 올린다
+    expect(calls).toEqual([]);
+    const nobody = await makeUser(db, '연결안함');
+    await createTask(db, admin, { title: '온라인 QnA', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member, nobody] });
+    await createTask(db, admin, { title: '홍보물', description: null, kind: 'weekly', repeat: 'none', weekdays: [], startDate: '2026-12-21', endDate: null, dueDate: '2026-12-23', assigneeIds: [] });
+    expect(await sendMorningPost(ctx, 'CGEN')).toBe(2);
+    const body = calls[0].body as { channel: string; blocks: { text?: { text: string } }[] };
+    expect(body.channel).toBe('CGEN');
+    const text = body.blocks.map((b) => b.text?.text ?? '').join('\n');
+    expect(text).toContain('온라인 QnA · <@UMEM>, 연결안함');
+    expect(text).toContain('홍보물 *(마감)* · 담당 없음');
   });
 });

@@ -269,5 +269,35 @@ export function buildDigest(opts: {
   };
 }
 
+/** 아침 채널 공유: 오늘 팀 전체 할 일. 담당은 @멘션(연결 안 한 사람은 이름) */
+export function buildMorningPost(opts: {
+  dateLabel: string; items: { title: string; who: string[]; due: boolean; parts: number }[]; siteUrl: string; mentions: Record<string, string>;
+}) {
+  const name = (n: string) => (opts.mentions[n] ? `<@${opts.mentions[n]}>` : esc(n));
+  const line = (x: (typeof opts.items)[number]) =>
+    `• ${esc(x.title)}${x.due ? ' *(마감)*' : ''}${x.parts ? ` · 파트 ${x.parts}개` : ''} · ${x.who.length ? x.who.map(name).join(', ') : '담당 없음'}`;
+  const body = opts.items.map(line).join('\n');
+  return {
+    text: `☀️ 오늘 할 일 ${opts.items.length}개 · ${opts.dateLabel}`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `☀️ *오늘 할 일 ${opts.items.length}개* · ${opts.dateLabel}` } },
+      // 슬랙 한 칸은 3000자까지라 길면 나눠 담는다
+      ...chunk(body, 2900).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })),
+      { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Team Task 열기' }, url: opts.siteUrl, action_id: 'task_open' }] },
+    ],
+  };
+}
+
+function chunk(text: string, max: number): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (const l of text.split('\n')) {
+    if (cur && cur.length + l.length + 1 > max) { out.push(cur); cur = ''; }
+    cur = cur ? `${cur}\n${l}` : l;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 /** 슬랙 글자에서 특별한 뜻이 있는 < > & 를 그대로 보이게 */
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

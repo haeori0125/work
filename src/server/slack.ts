@@ -7,7 +7,7 @@ import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
 import { createRequest } from '@/lib/requests';
 import {
-  HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import {
@@ -348,6 +348,25 @@ export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
   // Vercel 기록에서 한 줄로 확인: 연결한 사람 / 남은 업무가 있는 사람 / 보낸 수 / 실패 이유
   console.log(`[slack digest] 연결 ${people.length}명 · 남은 업무 있는 사람 ${withTasks}명 · 보냄 ${sent}명${failed.length ? ` · 실패: ${failed.join(', ')}` : ''}`);
   return sent;
+}
+
+/** 매일 아침: 정한 채널에 오늘 팀 전체 할 일(없으면 안 올림). 올린 업무 수 */
+export async function sendMorningPost(ctx: SlackCtx, channel: string): Promise<number> {
+  const today = kstDate(ctx.now);
+  const items = await getTodayOccurrences(ctx.db, today);
+  if (!items.length) { console.log('[slack morning] 오늘 할 일이 없어서 안 올렸어요'); return 0; }
+  const names = [...new Set(items.flatMap((o) => o.assignees.map((a) => a.id)))];
+  const rows = names.length
+    ? await ctx.db.select({ name: users.name, slack: users.slackUserId }).from(users).where(and(inArray(users.id, names), isNotNull(users.slackUserId)))
+    : [];
+  const msg = buildMorningPost({
+    dateLabel: formatDateLabel(today), siteUrl: ctx.siteUrl,
+    mentions: Object.fromEntries(rows.map((r) => [r.name, r.slack!])),
+    items: items.map((o) => ({ title: o.title, who: o.assignees.map((a) => a.name), due: !!o.dueHere, parts: o.parts.length })),
+  });
+  const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
+  console.log(r.ok ? `[slack morning] ${items.length}개 올렸어요` : `[slack morning] 못 올렸어요: ${r.error}`);
+  return r.ok ? items.length : 0;
 }
 
 // ── 진짜 슬랙 ─────────────────────────────────────────────
