@@ -5,7 +5,8 @@ import type { Db } from '@/db/types';
 import { listPendingRequests } from '@/lib/requests';
 import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
-import { onCommand, onInteraction, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
+import { notifyAssigned, onCommand, onInteraction, sendDailyDigest, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
+import { createTask, listTaskDefinitions } from '@/lib/tasks';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
 
@@ -115,7 +116,7 @@ describe('slack /task', () => {
     const [t] = await db.select().from(tasks);
     expect((await getOneOffOccurrence(db, t.id))?.parts.map((x) => [x.title, x.assignee?.name])).toEqual([['교육청', '민지']]);
     const posted = calls[0].body as { blocks: { type: string; text?: { text: string }; elements?: { action_id: string }[] }[] };
-    expect(posted.blocks[1].text!.text).toContain('교육청 · 민지');
+    expect(posted.blocks[1].text!.text).toContain('교육청 · <@UMEM>');
     expect(posted.blocks.at(-1)!.elements!.map((e) => e.action_id)).toEqual(['task_open']);
   });
 
@@ -124,5 +125,71 @@ describe('slack /task', () => {
     await run(onInteraction(submit('UADMIN', { title: { value: '검수' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-23' } }) as never, ctx));
     expect(calls.map((c) => c.body.channel)).toEqual(['C1', 'UADMIN']);
     expect(await db.select({ ts: tasks.slackTs }).from(tasks).where(eq(tasks.title, '검수'))).toEqual([{ ts: null }]);
+  });
+
+  it('mentions linked assignees in the channel message so slack notifies them', async () => {
+    await run(onInteraction(submit('UADMIN', {
+      title: { value: '검수' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-23' },
+      who: { selected_options: [{ value: String(member) }] },
+    }) as never, ctx));
+    const text = ((calls[0].body.blocks as { text?: { text: string } }[])[0].text!.text);
+    expect(text).toContain('<@UMEM>');
+    // 채널에 올렸으니 DM은 따로 안 보낸다
+    expect(calls.filter((c) => c.method === 'chat.postMessage')).toHaveLength(1);
+  });
+
+  it('/task 수정: pick a task, edit it keeping part ids; members send an edit request', async () => {
+    const id = await createTask(db, admin, { title: 'DB 정리', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [], parts: [{ title: '교육청', assigneeId: member }] });
+    await run(onCommand(cmd({ text: '수정' }), ctx));
+    const pick = calls[0].body.view as { callback_id: string; blocks: { elements?: { options: { value: string }[] }[] }[] };
+    expect(pick.callback_id).toBe('task_pick');
+    calls = [];
+    const pickView = { id: 'V2', hash: 'H2', callback_id: 'task_pick', private_metadata: JSON.stringify({ channel: 'C1' }), state: { values: {} } };
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UADMIN' }, view: pickView, actions: [{ action_id: 'pick_task', selected_option: { value: String(id) } }] } as never, ctx));
+    const edit = calls[0].body.view as { callback_id: string; private_metadata: string };
+    expect(edit.callback_id).toBe('task_edit');
+    const meta = JSON.parse(edit.private_metadata);
+    const [def] = await listTaskDefinitions(db);
+    expect(meta).toMatchObject({ taskId: id, parts: 1, partIds: [def.parts[0].id] });
+    calls = [];
+    const editSubmit = (user: string, asRequest: boolean) => ({
+      type: 'view_submission', user: { id: user },
+      view: { callback_id: 'task_edit', private_metadata: JSON.stringify({ ...meta, asRequest }), state: { values: state({
+        title: { value: 'DB 정리(수정)' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-26' },
+        part0: { value: '교육청 DB' }, partwho0: { selected_option: { value: String(admin) } },
+      }) } },
+    });
+    await run(onInteraction(editSubmit('UADMIN', false) as never, ctx));
+    const [after] = await listTaskDefinitions(db);
+    expect([after.title, after.startDate, after.parts[0].id, after.parts[0].title]).toEqual(['DB 정리(수정)', '2026-12-26', def.parts[0].id, '교육청 DB']);
+    // 멤버는 수정 요청으로
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '수정 정리' }), ctx));
+    expect((calls.at(-1)!.body.view as { callback_id: string }).callback_id).toBe('task_edit'); // 하나만 찾아져서 바로 수정 창
+    await run(onInteraction(editSubmit('UMEM', true) as never, ctx));
+    const [req] = await listPendingRequests(db);
+    expect([req.editOf, req.requesterName]).toEqual([id, '민지']);
+  });
+
+  it('DMs people newly assigned from the site, not the one who assigned', async () => {
+    const id = await createTask(db, admin, { title: '청소', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [member, admin] });
+    await notifyAssigned(ctx, id, new Set(), admin);
+    expect(calls.map((c) => [c.method, c.body.channel])).toEqual([['chat.postMessage', 'UMEM']]);
+    calls = [];
+    await notifyAssigned(ctx, id, new Set([member, admin]), admin); // 이미 담당이던 사람은 다시 안 보낸다
+    expect(calls).toEqual([]);
+  });
+
+  it('sends each linked person a list of what they still have to finish', async () => {
+    await createTask(db, admin, { title: '오늘 것', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    await createTask(db, admin, { title: '어제 것', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-22', endDate: null, assigneeIds: [member] });
+    const done = await createTask(db, admin, { title: '끝낸 것', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    await setStatus(db, member, done, '2026-12-23', 'done', ctx.now);
+    expect(await sendDailyDigest(ctx)).toBe(1); // 관리자는 맡은 게 없어서 안 받는다
+    const body = calls[0].body as { channel: string; blocks: { text?: { text: string } }[] };
+    expect(body.channel).toBe('UMEM');
+    const all = body.blocks.map((b) => b.text?.text ?? '').join('\n');
+    expect(all).toContain('오늘 것');
+    expect(all).toContain('어제 것');
+    expect(all).not.toContain('끝낸 것');
   });
 });

@@ -1,17 +1,19 @@
 // 슬랙에서 온 요청 처리: /task 명령어, 등록 창 제출, 메시지의 완료 버튼.
 // 슬랙은 3초 안에 답을 받아야 해서, 바로 답할 것(reply)과 답한 뒤 할 일(later)을 나눠 돌려준다.
-import { and, eq, isNull } from 'drizzle-orm';
-import { tasks, users } from '@/db/schema';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { taskAssignees, taskParts, tasks, users } from '@/db/schema';
 import type { Db } from '@/db/types';
 import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
 import { createRequest } from '@/lib/requests';
 import {
-  HELP_TEXT, MAX_PARTS, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
-import { createTask, getOneOffOccurrence, setStatus, type Occurrence } from '@/lib/tasks';
-import { formatKstTime, kstDate, weekStartOf } from '@/lib/time';
+import {
+  createTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
+} from '@/lib/tasks';
+import { formatDateLabel, formatKstTime, kstDate, weekStartOf } from '@/lib/time';
 
 type Json = Record<string, unknown>;
 export type SlackClient = {
@@ -56,6 +58,27 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
       later: async () => { await say((await unlinkSlack(ctx.db, { slackUserId: slackUser })) ? '연결을 끊었어요.' : '연결된 계정이 없어요.'); },
     };
   }
+  if (cmd.kind === 'edit') {
+    // 고칠 업무 고르기(단어로 하나만 찾아지면 바로 수정 창)
+    return {
+      reply: null,
+      later: async () => {
+        try {
+          const user = await findUserBySlack(ctx.db, slackUser);
+          if (!user) { await say(NOT_LINKED); return; }
+          const items = await editableTasks(ctx.db, cmd.query);
+          if (!items.length) { await say(cmd.query ? `'${cmd.query}' 이(가) 들어간 업무가 없어요.` : '고칠 수 있는 업무가 없어요.'); return; }
+          const channel = form.get('channel_id') ?? '';
+          const view = items.length === 1 && cmd.query
+            ? await editModal(ctx, items[0].id, user, channel)
+            : buildPickModal(items, { channel });
+          if (!view) { await say('업무를 찾을 수 없어요.'); return; }
+          const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
+          if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
+        } catch (e) { await say(errText(e)); }
+      },
+    };
+  }
   // 업무 등록 창 열기(창은 명령어를 받은 뒤 3초 안에 열어야 한다)
   return {
     reply: null,
@@ -91,7 +114,27 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
     const meta = JSON.parse(p.view.private_metadata || '{}') as ModalMeta;
     return { reply: null, later: () => submitTask(p.user.id, meta.channel, read.input, ctx) };
   }
-  if (p.type === 'block_actions' && p.view?.callback_id === 'task_create') {
+  if (p.type === 'view_submission' && p.view?.callback_id === 'task_edit') {
+    const meta = JSON.parse(p.view.private_metadata || '{}') as ModalMeta;
+    const read = readTaskModal(p.view.state.values, meta.partIds ?? []);
+    if ('errors' in read) return { reply: { response_action: 'errors', errors: read.errors } };
+    return { reply: null, later: () => submitEdit(p.user.id, meta, read.input, ctx) };
+  }
+  if (p.type === 'block_actions' && p.view?.callback_id === 'task_pick' && p.actions?.[0]?.action_id === 'pick_task') {
+    // 고를 업무를 정하면 같은 창을 수정 창으로 바꾼다
+    const view = p.view, act = p.actions[0] as { selected_option?: { value: string } };
+    return {
+      reply: null,
+      later: async () => {
+        const user = await findUserBySlack(ctx.db, p.user.id);
+        if (!user) return;
+        const meta = JSON.parse(view.private_metadata || '{}') as { channel: string };
+        const next = await editModal(ctx, Number(act.selected_option?.value), user, meta.channel);
+        if (next) await ctx.slack.call('views.update', { view_id: view.id, hash: view.hash, view: next });
+      },
+    };
+  }
+  if (p.type === 'block_actions' && (p.view?.callback_id === 'task_create' || p.view?.callback_id === 'task_edit')) {
     // 등록 창의 '+ 파트 추가' / '− 마지막 파트 빼기': 줄 수를 바꿔 창을 다시 그린다(적어 둔 내용은 슬랙이 지켜 준다)
     const id = p.actions?.[0]?.action_id;
     if (id === 'add_part' || id === 'remove_part') {
@@ -140,7 +183,7 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
     const occ = await getOneOffOccurrence(ctx.db, taskId);
     const msg = buildTaskMessage({
       taskId, title: input.title, when: whenLabel(input), assignees: occ?.assignees.map((a) => a.name) ?? [],
-      createdBy: user.name, siteUrl: ctx.siteUrl, hasParts: !!occ?.parts.length, parts: partsOf(occ),
+      createdBy: user.name, siteUrl: ctx.siteUrl, hasParts: !!occ?.parts.length, parts: partsOf(occ), mentions: await mentionsFor(ctx.db, occ),
     });
     // 채널에 올리고, 나중에 완료되면 고칠 수 있게 위치를 남긴다
     let posted = channel ? await ctx.slack.call('chat.postMessage', { channel, ...msg }) : { ok: false, error: 'no_channel' };
@@ -148,9 +191,12 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
       posted = await ctx.slack.call('chat.postMessage', { channel: slackUser, ...msg });
       if (posted.ok && channel) await ctx.slack.call('chat.postMessage', { channel: slackUser, text: '채널에 올리지 못해서 여기로 보냈어요. 비공개 채널이면 `/invite @Team Task` 로 봇을 초대해 주세요.' });
     }
+    const inChannel = posted.ok && posted.channel !== slackUser;
     if (posted.ok && typeof posted.channel === 'string' && typeof posted.ts === 'string') {
       await ctx.db.update(tasks).set({ slackChannel: posted.channel, slackTs: posted.ts }).where(eq(tasks.id, taskId));
     }
+    // 채널 메시지의 @멘션으로 알림이 가므로, 채널에 못 올렸을 때만 담당자에게 DM
+    if (!inChannel) await notifyAssigned(ctx, taskId, new Set(), user.id);
   } catch (e) { await tellUser(ctx, channel, slackUser, errText(e)); }
 }
 
@@ -180,7 +226,7 @@ async function taskMessage(ctx: SlackCtx, taskId: number) {
   const ch = occ.lastChange;
   return buildTaskMessage({
     taskId, title: occ.title, when: whenLabel(occ), assignees: occ.assignees.map((a) => a.name), createdBy: row?.by ?? '',
-    siteUrl: ctx.siteUrl, hasParts: occ.parts.length > 0, parts: partsOf(occ),
+    siteUrl: ctx.siteUrl, hasParts: occ.parts.length > 0, parts: partsOf(occ), mentions: await mentionsFor(ctx.db, occ),
     done: occ.status === 'done' && ch ? { by: ch.userName, at: `${Number(kstDate(ch.at).slice(5, 7))}/${Number(kstDate(ch.at).slice(8))} ${formatKstTime(ch.at)}` } : null,
   });
 }
@@ -191,6 +237,113 @@ export async function syncSlackMessage(ctx: SlackCtx, taskId: number): Promise<v
   if (!t?.ch || !t.ts) return;
   const msg = await taskMessage(ctx, taskId);
   if (msg) await ctx.slack.call('chat.update', { channel: t.ch, ts: t.ts, ...msg });
+}
+
+/** 담당자 이름 → 슬랙 계정(연결한 사람만) */
+async function mentionsFor(db: Db, occ: Occurrence | null): Promise<Record<string, string>> {
+  const ids = [...new Set([...(occ?.assignees.map((a) => a.id) ?? []), ...(occ?.parts.map((p) => p.assignee?.id).filter((x): x is number => !!x) ?? [])])];
+  if (!ids.length) return {};
+  const rows = await db.select({ name: users.name, slack: users.slackUserId }).from(users).where(and(inArray(users.id, ids), isNotNull(users.slackUserId)));
+  return Object.fromEntries(rows.map((r) => [r.name, r.slack!]));
+}
+
+/** 업무 담당 + 파트 담당 (반복 업무도) */
+export async function assigneeIdsOf(db: Db, taskId: number): Promise<Set<number>> {
+  const [a, p] = await Promise.all([
+    db.select({ id: taskAssignees.userId }).from(taskAssignees).where(eq(taskAssignees.taskId, taskId)),
+    db.select({ id: taskParts.assigneeId }).from(taskParts).where(eq(taskParts.taskId, taskId)),
+  ]);
+  return new Set([...a.map((x) => x.id), ...p.map((x) => x.id).filter((x): x is number => x !== null)]);
+}
+
+/** 새로 담당이 된 사람(before에 없던 사람, 배정한 본인 빼고)에게 슬랙 DM */
+export async function notifyAssigned(ctx: SlackCtx, taskId: number, before: Set<number>, actorId: number): Promise<void> {
+  const now = await assigneeIdsOf(ctx.db, taskId);
+  const fresh = [...now].filter((id) => !before.has(id) && id !== actorId);
+  if (!fresh.length) return;
+  const [task] = await ctx.db.select().from(tasks).where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)));
+  if (!task) return;
+  const [actor] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, actorId));
+  const people = await ctx.db.select({ id: users.id, slack: users.slackUserId }).from(users)
+    .where(and(inArray(users.id, fresh), isNotNull(users.slackUserId), eq(users.status, 'active')));
+  if (!people.length) return;
+  const parts = await ctx.db.select({ title: taskParts.title, who: taskParts.assigneeId }).from(taskParts).where(eq(taskParts.taskId, taskId));
+  const when = task.repeat === 'none' ? whenLabel(task) : `↻ 반복 업무 · ${formatDateLabel(task.startDate)}부터`;
+  for (const p of people) {
+    const dm = buildAssignedDM({
+      taskId, title: task.title, when, by: actor?.name ?? '관리자', siteUrl: ctx.siteUrl,
+      myParts: parts.filter((x) => x.who === p.id).map((x) => x.title),
+      canComplete: task.repeat === 'none' && parts.length === 0,
+    });
+    await ctx.slack.call('chat.postMessage', { channel: p.slack, ...dm });
+  }
+}
+
+/** 슬랙에서 고칠 수 있는 업무: 반복 없는 업무, 최근 날짜부터(단어가 있으면 제목에 그 단어가 든 것) */
+async function editableTasks(db: Db, query: string): Promise<{ id: number; label: string }[]> {
+  const rows = await db.select({ id: tasks.id, title: tasks.title, start: tasks.startDate, due: tasks.dueDate }).from(tasks)
+    .where(and(isNull(tasks.deletedAt), eq(tasks.repeat, 'none')));
+  const q = query.toLowerCase();
+  return rows.filter((r) => !q || r.title.toLowerCase().includes(q))
+    .sort((a, b) => (b.due ?? b.start).localeCompare(a.due ?? a.start) || b.id - a.id)
+    .slice(0, 100)
+    .map((r) => ({ id: r.id, label: `${formatDateLabel(r.due ?? r.start)} ${r.title}` }));
+}
+
+/** 그 업무 내용으로 채운 수정 창 */
+async function editModal(ctx: SlackCtx, taskId: number, user: { id: number; role: 'member' | 'admin' }, channel: string) {
+  const def = (await listTaskDefinitions(ctx.db)).find((d) => d.id === taskId);
+  if (!def || def.repeat !== 'none') return null;
+  const members = await listActiveMembers(ctx.db);
+  return buildTaskModal({
+    title: def.title, today: kstDate(ctx.now), members, me: user.id,
+    meta: { channel, asRequest: user.role !== 'admin', taskId, parts: def.parts.length, partIds: def.parts.map((x) => x.id as number) },
+    initial: {
+      title: def.title, description: def.description, kind: def.kind, startDate: def.startDate, dueDate: def.dueDate,
+      assigneeIds: def.assigneeIds, parts: def.parts,
+    },
+  });
+}
+
+async function submitEdit(slackUser: string, meta: ModalMeta, input: Parameters<typeof createTask>[2], ctx: SlackCtx) {
+  const channel = meta.channel;
+  try {
+    const user = await findUserBySlack(ctx.db, slackUser);
+    if (!user) { await tellUser(ctx, channel, slackUser, NOT_LINKED); return; }
+    const taskId = meta.taskId!;
+    if (user.role !== 'admin') {
+      await createRequest(ctx.db, user.id, input, ctx.now, taskId);
+      await tellUser(ctx, channel, slackUser, `📝 *${input.title}* 수정 요청을 보냈어요. 관리자가 승인하면 반영돼요.`);
+      return;
+    }
+    const before = await assigneeIdsOf(ctx.db, taskId);
+    await updateTask(ctx.db, taskId, input);
+    await tellUser(ctx, channel, slackUser, `✏️ *${input.title}* 업무를 고쳤어요.`);
+    await notifyAssigned(ctx, taskId, before, user.id);
+    await syncSlackMessage(ctx, taskId);
+  } catch (e) { await tellUser(ctx, channel, slackUser, errText(e)); }
+}
+
+/** 매일 저녁: 슬랙을 연결한 사람마다 아직 안 끝낸 업무를 DM으로(없으면 안 보냄). 보낸 사람 수 */
+export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
+  const today = kstDate(ctx.now);
+  const people = await ctx.db.select({ id: users.id, slack: users.slackUserId }).from(users)
+    .where(and(isNotNull(users.slackUserId), eq(users.status, 'active')));
+  if (!people.length) return 0;
+  const [todayList, pastList] = await Promise.all([getTodayOccurrences(ctx.db, today), getPastOccurrences(ctx.db, today)]);
+  const when = (o: Occurrence) => (o.kind === 'weekly' && o.dueDate ? `~${formatDateLabel(o.dueDate)}` : formatDateLabel(o.kind === 'weekly' ? o.startDate : o.occurrenceKey));
+  let sent = 0;
+  for (const p of people) {
+    const mine = (list: Occurrence[]) => list.filter((o) => isMineToFinish(o, p.id)).map((o) => ({ title: o.title, when: when(o) }));
+    const t = mine(todayList), past = mine(pastList);
+    if (!t.length && !past.length) continue;
+    const msg = buildDigest({ dateLabel: `${formatDateLabel(today)} 저녁`, today: t, past, siteUrl: ctx.siteUrl });
+    try {
+      const r = await ctx.slack.call('chat.postMessage', { channel: p.slack, ...msg });
+      if (r.ok) sent += 1; else console.warn('[slack digest]', p.id, r.error);
+    } catch (e) { console.error('[slack digest]', p.id, e); } // 한 사람이 실패해도 다음 사람은 보낸다
+  }
+  return sent;
 }
 
 // ── 진짜 슬랙 ─────────────────────────────────────────────

@@ -13,6 +13,8 @@ import { createTask, deleteTask, listTaskDefinitions, updateTask, type TaskDefin
 import { parseTask } from './task-form';
 import { kstDate, kstDateTime } from '@/lib/time';
 import { requireActionAdmin, requireActionUser } from '@/server/session';
+import { assigneeIdsOf } from '@/server/slack';
+import { notifyAssignedLater } from '@/server/slack-route';
 import { runAction, type ActionResult } from './result';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
@@ -27,12 +29,15 @@ export async function saveTaskAction(_prev: ActionResult, form: FormData): Promi
     if (id) {
       // 멤버의 수정 요청을 승인하면서 고치는 경우
       if (requestId) await getPendingRequest(db, requestId);
+      const before = await assigneeIdsOf(db, id);
       await updateTask(db, id, input);
       if (requestId) await approveRequest(db, requestId, admin.id, id, new Date());
+      notifyAssignedLater(id, before, admin.id); // 새로 담당이 된 사람에게 슬랙 알림
     } else {
       if (requestId) await getPendingRequest(db, requestId); // 이미 처리된 요청이면 업무를 만들지 않는다
       const taskId = await createTask(db, admin.id, input);
       if (requestId) await approveRequest(db, requestId, admin.id, taskId, new Date());
+      notifyAssignedLater(taskId, new Set(), admin.id);
     }
     revalidatePath('/', 'layout');
     return requestId ? 'approved' : id ? 'edit' : 'new';

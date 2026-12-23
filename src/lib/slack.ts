@@ -19,6 +19,7 @@ export type SlackCommand =
   | { kind: 'link'; code: string }
   | { kind: 'unlink' }
   | { kind: 'help' }
+  | { kind: 'edit'; query: string }
   | { kind: 'create'; title: string };
 
 export function parseCommand(text: string): SlackCommand {
@@ -27,6 +28,8 @@ export function parseCommand(text: string): SlackCommand {
   if (link) return { kind: 'link', code: link[1] };
   if (/^(?:연결|link)$/i.test(t)) return { kind: 'help' };
   if (/^(?:해제|unlink)$/i.test(t)) return { kind: 'unlink' };
+  const edit = t.match(/^(?:수정|edit)(?:\s+(.*))?$/i);
+  if (edit) return { kind: 'edit', query: (edit[1] ?? '').trim() };
   if (/^(?:도움말|help|\?)$/i.test(t)) return { kind: 'help' };
   return { kind: 'create', title: t };
 }
@@ -35,79 +38,113 @@ export const HELP_TEXT = [
   '*Team Task 슬랙 명령어*',
   '• `/task 할 일` : 업무 등록 창을 열어요(담당자·날짜 고르기)',
   '• `/task 연결 123456` : Team Task 설정 → 슬랙 연결에서 받은 코드로 계정 연결',
+  '• `/task 수정` : 업무 고치기 (`/task 수정 단어` 로 찾기)',
   '• `/task 해제` : 슬랙 연결 끊기',
   '관리자가 등록하면 바로 업무가 되고, 멤버가 등록하면 관리자 승인을 기다리는 요청이 돼요.',
 ].join('\n');
 
-/** parts: 창에 보이는 파트 줄 수(파트 추가·빼기 버튼으로 바뀐다) */
-export type ModalMeta = { channel: string; asRequest: boolean; parts?: number };
+/**
+ * parts: 창에 보이는 파트 줄 수(파트 추가·빼기 버튼으로 바뀐다).
+ * taskId가 있으면 그 업무 수정. partIds[i]는 i번째 파트 줄의 원래 파트(체크 기록을 지키려고)
+ */
+export type ModalMeta = { channel: string; asRequest: boolean; parts?: number; taskId?: number; partIds?: number[] };
 export const MAX_PARTS = 10;
 
-/** 업무 등록 창. 제목은 명령어 뒤에 쓴 글자로 채운다 */
+/** 수정할 때 창에 미리 채울 내용 */
+export type ModalInitial = Pick<TaskInput, 'title' | 'description' | 'kind' | 'startDate' | 'dueDate' | 'assigneeIds'> & {
+  parts: { id?: number; title: string; assigneeId: number | null }[];
+};
+
+/** 업무 등록·수정 창. 등록은 명령어 뒤에 쓴 글자로 제목을 채우고, 수정은 그 업무 내용으로 채운다 */
 export function buildTaskModal(opts: {
-  title: string; today: string; members: { id: number; name: string }[]; me: number | null; meta: ModalMeta;
+  title: string; today: string; members: { id: number; name: string }[]; me: number | null; meta: ModalMeta; initial?: ModalInitial;
 }) {
   const options = opts.members.slice(0, 100).map((m) => ({ text: { type: 'plain_text', text: m.name.slice(0, 75) }, value: String(m.id) }));
-  const mine = options.find((o) => o.value === String(opts.me));
+  const opt = (id: number | null | undefined) => options.find((o) => o.value === String(id));
+  const init = opts.initial;
+  const editing = !!opts.meta.taskId;
+  const who = init ? init.assigneeIds.map(opt).filter((o): o is NonNullable<typeof o> => !!o) : [opt(opts.me)].filter((o): o is NonNullable<typeof o> => !!o);
+  const kindOpts = [
+    { text: { type: 'plain_text', text: '날짜 업무 (그날 하는 일)' }, value: 'dated' },
+    { text: { type: 'plain_text', text: '기간 업무 (마감일까지)' }, value: 'weekly' },
+  ];
+  const title = init?.title ?? opts.title;
+  const nParts = Math.min(opts.meta.parts ?? 0, MAX_PARTS);
   return {
     type: 'modal',
-    callback_id: 'task_create',
+    callback_id: editing ? 'task_edit' : 'task_create',
     private_metadata: JSON.stringify(opts.meta),
-    title: { type: 'plain_text', text: opts.meta.asRequest ? '업무 요청' : '업무 등록' },
-    submit: { type: 'plain_text', text: opts.meta.asRequest ? '요청 보내기' : '등록' },
+    title: { type: 'plain_text', text: editing ? (opts.meta.asRequest ? '수정 요청' : '업무 수정') : (opts.meta.asRequest ? '업무 요청' : '업무 등록') },
+    submit: { type: 'plain_text', text: opts.meta.asRequest ? '요청 보내기' : editing ? '저장' : '등록' },
     close: { type: 'plain_text', text: '취소' },
     blocks: [
-      ...(opts.meta.asRequest ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: '관리자가 승인하면 업무에 추가돼요.' }] }] : []),
+      ...(opts.meta.asRequest ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: editing ? '관리자가 승인하면 반영돼요.' : '관리자가 승인하면 업무에 추가돼요.' }] }] : []),
       {
         type: 'input', block_id: 'title', label: { type: 'plain_text', text: '할 일' },
-        element: { type: 'plain_text_input', action_id: 'v', max_length: 100, ...(opts.title ? { initial_value: opts.title.slice(0, 100) } : {}) },
+        element: { type: 'plain_text_input', action_id: 'v', max_length: 100, ...(title ? { initial_value: title.slice(0, 100) } : {}) },
       },
       {
         type: 'input', block_id: 'who', optional: true, label: { type: 'plain_text', text: '담당' },
-        element: { type: 'multi_static_select', action_id: 'v', placeholder: { type: 'plain_text', text: '담당자 고르기' }, options, ...(mine ? { initial_options: [mine] } : {}) },
+        element: { type: 'multi_static_select', action_id: 'v', placeholder: { type: 'plain_text', text: '담당자 고르기' }, options, ...(who.length ? { initial_options: who } : {}) },
       },
       {
         type: 'input', block_id: 'kind', label: { type: 'plain_text', text: '종류' },
-        element: {
-          type: 'radio_buttons', action_id: 'v',
-          options: [
-            { text: { type: 'plain_text', text: '날짜 업무 (그날 하는 일)' }, value: 'dated' },
-            { text: { type: 'plain_text', text: '기간 업무 (마감일까지)' }, value: 'weekly' },
-          ],
-          initial_option: { text: { type: 'plain_text', text: '날짜 업무 (그날 하는 일)' }, value: 'dated' },
-        },
+        element: { type: 'radio_buttons', action_id: 'v', options: kindOpts, initial_option: init?.kind === 'weekly' ? kindOpts[1] : kindOpts[0] },
       },
       {
         type: 'input', block_id: 'date', label: { type: 'plain_text', text: '날짜 (기간 업무는 시작일)' },
-        element: { type: 'datepicker', action_id: 'v', initial_date: opts.today },
+        element: { type: 'datepicker', action_id: 'v', initial_date: init?.startDate ?? opts.today },
       },
       {
         type: 'input', block_id: 'due', optional: true, label: { type: 'plain_text', text: '마감일 (기간 업무만)' },
-        element: { type: 'datepicker', action_id: 'v' },
+        element: { type: 'datepicker', action_id: 'v', ...(init?.dueDate ? { initial_date: init.dueDate } : {}) },
       },
       {
         type: 'input', block_id: 'desc', optional: true, label: { type: 'plain_text', text: '설명' },
-        element: { type: 'plain_text_input', action_id: 'v', multiline: true, max_length: 2000 },
+        element: { type: 'plain_text_input', action_id: 'v', multiline: true, max_length: 2000, ...(init?.description ? { initial_value: init.description.slice(0, 2000) } : {}) },
       },
       // 파트: 나눠서 맡기기. 파트마다 이름과 담당 한 사람
       { type: 'divider' },
       { type: 'context', elements: [{ type: 'mrkdwn', text: '*파트* (선택) · 일을 나눠서 맡길 때 파트마다 담당을 정해요. 파트가 있으면 파트를 다 끝내야 업무가 완료돼요.' }] },
-      ...Array.from({ length: Math.min(opts.meta.parts ?? 0, MAX_PARTS) }, (_, i) => [
-        {
-          type: 'input', block_id: `part${i}`, optional: true, label: { type: 'plain_text', text: `파트 ${i + 1}` },
-          element: { type: 'plain_text_input', action_id: 'v', max_length: 100, placeholder: { type: 'plain_text', text: '예: 교육청 DB' } },
-        },
-        {
-          type: 'input', block_id: `partwho${i}`, optional: true, label: { type: 'plain_text', text: `파트 ${i + 1} 담당` },
-          element: { type: 'static_select', action_id: 'v', placeholder: { type: 'plain_text', text: '담당 고르기' }, options },
-        },
-      ]).flat(),
+      ...Array.from({ length: nParts }, (_, i) => {
+        const p = init?.parts[i];
+        const pw = opt(p?.assigneeId);
+        return [
+          {
+            type: 'input', block_id: `part${i}`, optional: true, label: { type: 'plain_text', text: `파트 ${i + 1}` },
+            element: { type: 'plain_text_input', action_id: 'v', max_length: 100, placeholder: { type: 'plain_text', text: '예: 교육청 DB' }, ...(p?.title ? { initial_value: p.title } : {}) },
+          },
+          {
+            type: 'input', block_id: `partwho${i}`, optional: true, label: { type: 'plain_text', text: `파트 ${i + 1} 담당` },
+            element: { type: 'static_select', action_id: 'v', placeholder: { type: 'plain_text', text: '담당 고르기' }, options, ...(pw ? { initial_option: pw } : {}) },
+          },
+        ];
+      }).flat(),
       {
         type: 'actions', block_id: 'parts_ctl',
         elements: [
-          ...((opts.meta.parts ?? 0) < MAX_PARTS ? [{ type: 'button', action_id: 'add_part', text: { type: 'plain_text', text: '+ 파트 추가' } }] : []),
-          ...((opts.meta.parts ?? 0) > 0 ? [{ type: 'button', action_id: 'remove_part', text: { type: 'plain_text', text: '− 마지막 파트 빼기' } }] : []),
+          ...(nParts < MAX_PARTS ? [{ type: 'button', action_id: 'add_part', text: { type: 'plain_text', text: '+ 파트 추가' } }] : []),
+          ...(nParts > 0 ? [{ type: 'button', action_id: 'remove_part', text: { type: 'plain_text', text: '− 마지막 파트 빼기' } }] : []),
         ],
+      },
+    ],
+  };
+}
+
+/** `/task 수정`: 고칠 업무 고르기 창. 고르면 바로 수정 창으로 바뀐다 */
+export function buildPickModal(items: { id: number; label: string }[], meta: { channel: string }) {
+  return {
+    type: 'modal', callback_id: 'task_pick', private_metadata: JSON.stringify(meta),
+    title: { type: 'plain_text', text: '고칠 업무 고르기' },
+    close: { type: 'plain_text', text: '취소' },
+    blocks: [
+      { type: 'context', elements: [{ type: 'mrkdwn', text: '반복 없는 업무만 보여요. 반복 업무는 Team Task에서 고쳐 주세요. `/task 수정 단어` 로 찾을 수도 있어요.' }] },
+      {
+        type: 'actions', block_id: 'pick',
+        elements: [{
+          type: 'static_select', action_id: 'pick_task', placeholder: { type: 'plain_text', text: '업무 고르기' },
+          options: items.slice(0, 100).map((x) => ({ text: { type: 'plain_text', text: x.label.slice(0, 75) }, value: String(x.id) })),
+        }],
       },
     ],
   };
@@ -118,7 +155,7 @@ type ViewState = Record<string, Record<string, {
 }>>;
 
 /** 등록 창에서 받은 값을 업무 입력으로. 잘못된 칸은 errors로(슬랙이 그 칸 아래에 보여 준다) */
-export function readTaskModal(state: ViewState): { input: TaskInput } | { errors: Record<string, string> } {
+export function readTaskModal(state: ViewState, partIds: number[] = []): { input: TaskInput } | { errors: Record<string, string> } {
   const v = (b: string) => state[b]?.v;
   const title = (v('title')?.value ?? '').trim();
   const kind = v('kind')?.selected_option?.value === 'weekly' ? 'weekly' : 'dated';
@@ -133,9 +170,10 @@ export function readTaskModal(state: ViewState): { input: TaskInput } | { errors
   const assigneeIds = (v('who')?.selected_options ?? []).map((o) => Number(o.value)).filter((n) => Number.isInteger(n));
   // 파트: 이름을 적은 줄만(담당은 없어도 된다)
   const parts = Array.from({ length: MAX_PARTS }, (_, i) => ({
+    id: partIds[i],
     title: (v(`part${i}`)?.value ?? '').trim(),
     who: Number(v(`partwho${i}`)?.selected_option?.value),
-  })).filter((x) => x.title).map((x) => ({ title: x.title, assigneeId: Number.isInteger(x.who) ? x.who : null }));
+  })).filter((x) => x.title).map((x) => ({ ...(x.id ? { id: x.id } : {}), title: x.title, assigneeId: Number.isInteger(x.who) ? x.who : null }));
   const description = (v('desc')?.value ?? '').trim() || null;
   return {
     input: {
@@ -157,8 +195,11 @@ export function buildTaskMessage(opts: {
   done?: { by: string; at: string } | null; hasParts?: boolean;
   /** 파트 목록(이름 · 담당 · 끝냈는지) */
   parts?: { title: string; assignee: string | null; done: boolean }[];
+  /** 이름 → 슬랙 계정. 있으면 이름 대신 @멘션(그 사람에게 슬랙 알림이 간다) */
+  mentions?: Record<string, string>;
 }) {
-  const who = opts.assignees.length ? opts.assignees.join(', ') : '담당 없음';
+  const name = (n: string) => (opts.mentions?.[n] ? `<@${opts.mentions[n]}>` : esc(n));
+  const who = opts.assignees.length ? opts.assignees.map(name).join(', ') : '담당 없음';
   const head = opts.done ? `✅ ~${esc(opts.title)}~` : `📌 *${esc(opts.title)}*`;
   const actions = opts.hasParts
     ? [{ type: 'button', text: { type: 'plain_text', text: '열기' }, url: opts.siteUrl, action_id: 'task_open' }]
@@ -170,12 +211,12 @@ export function buildTaskMessage(opts: {
   return {
     text: `${opts.done ? '✅' : '📌'} ${opts.title}`,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `${head}\n담당 ${esc(who)} · ${opts.when}` } },
+      { type: 'section', text: { type: 'mrkdwn', text: `${head}\n담당 ${who} · ${opts.when}` } },
       ...(opts.parts?.length ? [{
         type: 'section',
         text: {
           type: 'mrkdwn',
-          text: opts.parts.map((x) => `${x.done ? '✅' : '◻️'} ${x.done ? `~${esc(x.title)}~` : esc(x.title)} · ${esc(x.assignee ?? '담당 없음')}`).join('\n'),
+          text: opts.parts.map((x) => `${x.done ? '✅' : '◻️'} ${x.done ? `~${esc(x.title)}~` : esc(x.title)} · ${x.assignee ? name(x.assignee) : '담당 없음'}`).join('\n'),
         },
       }] : []),
       {
@@ -185,6 +226,45 @@ export function buildTaskMessage(opts: {
         }],
       },
       { type: 'actions', elements: actions },
+    ],
+  };
+}
+
+/** 업무를 새로 맡은 사람에게 보내는 DM */
+export function buildAssignedDM(opts: {
+  taskId: number; title: string; when: string; by: string; myParts: string[]; canComplete: boolean; siteUrl: string;
+}) {
+  const parts = opts.myParts.length ? `\n맡은 파트: ${opts.myParts.map(esc).join(', ')}` : '';
+  return {
+    text: `📌 ${opts.title} 업무를 맡았어요`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `📌 *${esc(opts.title)}* 업무를 맡았어요\n${opts.when} · ${esc(opts.by)} 님이 배정${parts}` } },
+      {
+        type: 'actions', elements: [
+          ...(opts.canComplete ? [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: '완료' }, action_id: 'task_done', value: String(opts.taskId) }] : []),
+          { type: 'button', text: { type: 'plain_text', text: '열기' }, url: opts.siteUrl, action_id: 'task_open' },
+        ],
+      },
+    ],
+  };
+}
+
+/** 매일 저녁 알림: 아직 안 끝낸 업무(오늘 · 지난 업무) */
+export function buildDigest(opts: {
+  dateLabel: string; today: { title: string; when: string }[]; past: { title: string; when: string }[]; siteUrl: string;
+}) {
+  const line = (x: { title: string; when: string }) => `• ${esc(x.title)} · ${x.when}`;
+  const n = opts.today.length + opts.past.length;
+  const sections = [
+    ...(opts.today.length ? [`*오늘 할 일* ${opts.today.length}개\n${opts.today.map(line).join('\n')}`] : []),
+    ...(opts.past.length ? [`*지난 업무* ${opts.past.length}개\n${opts.past.map(line).join('\n')}`] : []),
+  ];
+  return {
+    text: `📋 아직 안 끝낸 업무 ${n}개`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `📋 *아직 안 끝낸 업무 ${n}개* · ${opts.dateLabel}` } },
+      ...sections.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t.slice(0, 2900) } })),
+      { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Team Task 열기' }, url: opts.siteUrl, action_id: 'task_open' }] },
     ],
   };
 }
