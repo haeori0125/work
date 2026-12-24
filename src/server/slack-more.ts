@@ -32,7 +32,7 @@ async function mentionsOf(ctx: SlackCtx, occs: Occurrence[]): Promise<Record<str
 }
 
 /** 이 파일이 맡는 명령인지 */
-export const MORE_KINDS = new Set(['assign', 'week', 'day', 'overdue', 'deadline', 'person', 'undo', 'doing', 'lecture', 'onsite']);
+export const MORE_KINDS = new Set(['info', 'move', 'handoff', 'assign', 'week', 'day', 'overdue', 'deadline', 'person', 'undo', 'doing', 'lecture', 'onsite']);
 
 /**
  * 목록 질문에 답한다. 버튼을 누르면 같은 질문으로 다시 그리도록 kind 에 질문을 담는다('q:질문').
@@ -42,7 +42,7 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
   const user = await findUserBySlack(ctx.db, slackUser) as User | null;
   const today = kstDate(ctx.now);
   const kind = `q:${text.replace(/\|/g, ' ').slice(0, 200)}`;
-  const needUser = (c: SlackCommand) => ('mine' in c && c.mine) || c.kind === 'undo' || c.kind === 'doing' || c.kind === 'onsite' || c.kind === 'assign';
+  const needUser = (c: SlackCommand) => ('mine' in c && c.mine) || c.kind === 'undo' || c.kind === 'doing' || c.kind === 'onsite' || c.kind === 'assign' || c.kind === 'move' || c.kind === 'handoff';
   if (needUser(cmd) && !user) return { text: NOT_LINKED_TEXT };
   const list = async (head: string, groups: { label: string; items: Occurrence[]; when?: boolean; who?: boolean }[]) => {
     const all = groups.flatMap((g) => g.items);
@@ -131,6 +131,15 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
       return planOnsite(ctx, user!, cmd.text);
     case 'assign':
       return planAssign(ctx, user!, cmd.text);
+    case 'info': {
+      // "민지 마감 언제야"처럼 이름이 사람이면 그 사람 목록으로
+      if (findMember(await listActiveMembers(ctx.db), cmd.query)) return answerMore(ctx, slackUser, { kind: 'person', name: cmd.query }, kind);
+      return taskInfo(ctx, cmd.query);
+    }
+    case 'move':
+      return planMove(ctx, user!, cmd.query, cmd.when);
+    case 'handoff':
+      return planHandoff(ctx, user!, cmd.query, cmd.to);
     default:
       return null;
   }
@@ -194,7 +203,7 @@ const lectureLine = (l: { title: string; slot: 'pm' | 'eve'; staff: { name: stri
 async function dayLectures(ctx: SlackCtx, date: string, personId: number | null, personName: string, branch = ''): Promise<Msg> {
   const [d] = await getOnsiteDays(ctx.db, date, date);
   const lectures = (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
-    .filter((l) => !branch || norm(l.title).includes(norm(branch)));
+    .filter((l) => !branch || norm(l.title).includes(norm(branch)) || branchKeys(l.title).includes(norm(branch)));
   const head = `🏫 *${formatDateLabel(date)} ${personId ? `${personName} 님 ` : ''}출근 명단*`;
   return {
     text: head.replace(/\*/g, ''),
@@ -209,7 +218,7 @@ async function lectureList(ctx: SlackCtx, offset: number, personId: number | nul
   const monday = addDays(weekStartOf(kstDate(ctx.now)), offset * 7);
   const days = (await getOnsiteDays(ctx.db, monday, addDays(monday, 6)))
     .map((d) => ({ ...d, lectures: (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
-      .filter((l) => !branch || norm(l.title).includes(norm(branch))) }))
+      .filter((l) => !branch || norm(l.title).includes(norm(branch)) || branchKeys(l.title).includes(norm(branch))) }))
     .filter((d) => d.lectures.length);
   const week = offset === 1 ? '다음 주' : offset === -1 ? '지난주' : '이번 주';
   const name = personId ? `${week} ${personName} 님 출근` : branch ? `${week} ${branch} 출근` : `${week} 현장 강의 출근`;
@@ -226,6 +235,14 @@ async function lectureList(ctx: SlackCtx, offset: number, personId: number | nul
   };
 }
 
+/** 지점(강의 이름)을 부르는 말: "강남점"·"강남", 여러 단어면 앞 글자 줄임말("최상위권 러셀 기숙" → "최러기") */
+export function branchKeys(title: string): string[] {
+  const words = title.trim().split(/\s+/);
+  const keys = [norm(title), norm(title).replace(/(지점|점|캠퍼스|센터|관)$/, '')];
+  if (words.length >= 2) keys.push(words.map((w) => w[0]).join(''));
+  return [...new Set(keys)].filter((k) => k.length >= 2);
+}
+
 // ── 현장 출근 바꾸기 ─────────────────────────────────────
 /** l 강의 · d 날짜 · u 사람 · k 저장할 변동(null=원래대로) · w 결과(1=출근, 0=빠짐) */
 export type OnsiteOp = { l: number; d: string; u: number; k: 'off' | 'on' | null; w: 0 | 1 };
@@ -235,20 +252,39 @@ type OpView = { op: OnsiteOp; line: string };
  * "수요일 강남 민지 대신 승하", "이번 주 출근 나 빼 줘", "다음 주 화요일 대치 나 추가"
  * → 바꿀 내용을 보여 주고 [바꾸기]를 누르면 반영(잘못 알아들었을 때를 대비해 한 번 확인)
  */
-export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promise<Msg | null> {
+export async function planOnsite(ctx: SlackCtx, user: User, text0: string, collect?: (ops: OnsiteOp[]) => void): Promise<Msg | null> {
   const today = kstDate(ctx.now);
+  let text = text0;
   const offset = /다음\s*주|담주|차주/.test(text) ? 1 : 0;
   const monday = addDays(weekStartOf(today), offset * 7);
+  // 기간: "12/31-1/15", "12/31부터 1/15까지", "12/31~15일"
+  const rg = text.match(/(\d{1,2})\s*[/.월]\s*(\d{1,2})\s*일?\s*(?:-|~|∼|부터)\s*(?:(\d{1,2})\s*[/.월]\s*)?(\d{1,2})\s*일?(?:\s*까지)?/);
+  let range: [string, string] | null = null;
+  if (rg) {
+    const a = resolveDay(`${rg[1]}/${rg[2]}`, today);
+    const b = resolveDay(`${rg[3] ?? rg[1]}/${rg[4]}`, a ?? today);
+    if (a && b && b >= a && b <= addDays(a, 62)) { range = [a, b]; text = text.replace(rg[0], ' '); }
+  }
   // 날짜를 말하면(1/2, 1월 2일) 그날만, 아니면 이번 주(남은 날) · 다음 주
-  const exact = /\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}/.test(text) ? resolveDay(text, today) : null;
-  const from = exact ?? (offset ? monday : today);
-  const days = await getOnsiteDays(ctx.db, from, exact ?? addDays(monday, 6));
+  const exact = !range && /\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}/.test(text) ? resolveDay(text, today) : null;
+  const from = range?.[0] ?? exact ?? (offset ? monday : today);
+  const days = await getOnsiteDays(ctx.db, from, range?.[1] ?? exact ?? addDays(monday, 6));
   const members = await listActiveMembers(ctx.db);
-  const t = norm(text);
 
-  // 지점(강의 이름): "강남점" 이나 "강남" 둘 다
+  // 지점(강의 이름): "강남점" 이나 "강남" 둘 다. "최러기를 뺀 모든 지점", "대치 빼고 전부"는 그 지점만 빼고
   const titles = [...new Set(days.flatMap((d) => d.lectures.map((l) => l.title)))];
-  const pickedTitles = titles.filter((x) => t.includes(norm(x)) || t.includes(norm(x).replace(/(지점|점|캠퍼스|센터|관)$/, '')));
+  const keyOf = branchKeys;
+  const excluded: string[] = [];
+  for (const x of titles) {
+    for (const k of keyOf(x)) {
+      const m = new RegExp(`${k.split('').join('\\s*')}\\s*(?:지점|점)?\\s*(?:을|를|은|는|만)?\\s*(?:뺀|빼고|제외한|제외하고|말고|빼면)`).exec(text);
+      if (m) { excluded.push(x); text = text.replace(m[0], ' '); break; }
+    }
+  }
+  const t = norm(text);
+  const everywhere = excluded.length > 0 || /모든\s*(?:지점|강의|곳)|전\s*지점|전체\s*지점|전부|다\s*넣어/.test(text);
+  let pickedTitles = titles.filter((x) => !excluded.includes(x) && keyOf(x).some((k) => t.includes(k)));
+  if (!pickedTitles.length && everywhere) pickedTitles = titles.filter((x) => !excluded.includes(x));
   // 출근 이야기인지 모르겠으면(지점도 출근 말도 없음) 업무 등록으로 넘긴다
   if (!pickedTitles.length && !/출근|현장|강의|수업|근무|지점/.test(text)) return null;
   // 요일 · 날짜
@@ -290,6 +326,7 @@ export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promi
   for (const d of days) {
     if (exact && d.date !== exact) continue;
     if (!exact && wds.length && !wds.includes(kstWeekday(d.date))) continue;
+    if (!range && !exact && d.date < today) continue;
     for (const l of d.lectures) {
       if (pickedTitles.length && !pickedTitles.includes(l.title)) continue;
       if (slot && l.slot !== slot) continue;
@@ -307,11 +344,11 @@ export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promi
       for (const p of targets) {
         if (remove && isIn(p.id)) views.push({ op: offOp(p.id), line: `${where}: ${p.name} 빠짐` });
         // 추가는 지점이나 요일을 말했을 때만(이번 주 모든 강의에 넣지 않게)
-        if (add && !isIn(p.id) && (pickedTitles.length || wds.length || exact)) views.push({ op: onOp(p.id), line: `${where}: ${p.name} 출근` });
+        if (add && !isIn(p.id) && (pickedTitles.length || wds.length || exact || range)) views.push({ op: onOp(p.id), line: `${where}: ${p.name} 출근` });
       }
     }
   }
-  if (add && !pickedTitles.length && !wds.length && !exact) return { text: '어느 강의에 넣을지 지점이나 요일을 같이 말해 주세요. 예: `/task 목요일 대치 나 추가`' };
+  if (add && !pickedTitles.length && !wds.length && !exact && !range) return { text: '어느 강의에 넣을지 지점이나 요일을 같이 말해 주세요. 예: `/task 목요일 대치 나 추가`' };
   if (!views.length && exact && !days.some((d) => d.lectures.length)) return { text: `${formatDateLabel(exact)}에는 현장 강의가 없어요.` };
   if (!views.length && exact) {
     const here = days.flatMap((d) => d.lectures).map(lectureLine).join('\n');
@@ -324,12 +361,19 @@ export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promi
   if (user.role !== 'admin' && !views.every((v) => v.op.u === user.id || (swap && (off?.id === user.id || on?.id === user.id)))) {
     return { text: '다른 사람 출근은 관리자만 바꿀 수 있어요. 내 출근이 걸린 변경만 할 수 있어요.' };
   }
-  const value = JSON.stringify(views.map((v) => v.op));
-  if (value.length > 1900) return { text: '한 번에 바꿀 게 너무 많아요. 요일이나 지점을 좁혀서 말해 주세요.' };
+  if (collect) { collect(views.map((v) => v.op)); return null; }
+  // 버튼에 담을 수 있는 양(2000자)을 넘으면 말을 담아 두고, 누를 때 다시 계산한다
+  let value = JSON.stringify(views.map((v) => v.op));
+  if (value.length > 1900) {
+    if (text0.length > 900) return { text: '한 번에 바꿀 게 너무 많아요. 기간이나 지점을 좁혀서 말해 주세요.' };
+    value = `r:${text0}`;
+  }
+  const shown = views.length > 25 ? [...views.slice(0, 25).map((v) => `• ${v.line}`), `…외 ${views.length - 25}개`] : views.map((v) => `• ${v.line}`);
+  const head = `🏫 *이렇게 바꿀까요?* (${views.length}개${range ? ` · ${formatDateLabel(range[0])} ~ ${formatDateLabel(range[1])}` : ''}${excluded.length ? ` · ${excluded.join(', ')} 제외` : ''})`;
   return {
     text: '출근 바꾸기 확인',
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `🏫 *이렇게 바꿀까요?*\n${views.map((v) => `• ${v.line}`).join('\n')}${skipped.length ? `\n_${skipped.join(' · ')}_` : ''}`.slice(0, 2900) } },
+      { type: 'section', text: { type: 'mrkdwn', text: `${head}\n${shown.join('\n')}${skipped.length ? `\n_${skipped.slice(0, 5).join(' · ')}_` : ''}`.slice(0, 2900) } },
       { type: 'actions', elements: [
         { type: 'button', style: 'primary', text: { type: 'plain_text', text: '바꾸기' }, action_id: 'onsite_apply', value },
         { type: 'button', text: { type: 'plain_text', text: '취소' }, action_id: 'onsite_cancel', value: 'x' },
@@ -342,7 +386,10 @@ export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promi
 export async function applyOnsite(ctx: SlackCtx, slackUser: string, value: string): Promise<Msg> {
   const user = await findUserBySlack(ctx.db, slackUser) as User | null;
   if (!user) return { text: NOT_LINKED_TEXT };
-  const ops = JSON.parse(value) as OnsiteOp[];
+  let ops: OnsiteOp[] = [];
+  if (value.startsWith('r:')) await planOnsite(ctx, user, value.slice(2), (o) => { ops = o; });
+  else ops = JSON.parse(value) as OnsiteOp[];
+  if (!ops.length) return { text: '바꿀 출근이 없어요. 이미 반영됐을 수 있어요.' };
   if (user.role !== 'admin' && !ops.some((o) => o.u === user.id)) return { text: '다른 사람 출근은 관리자만 바꿀 수 있어요.' };
   const members = await listActiveMembers(ctx.db);
   const nameOf = (id: number) => members.find((m) => m.id === id)?.name ?? '?';
@@ -482,4 +529,140 @@ export async function applyAssign(ctx: SlackCtx, slackUser: string, value: strin
     } catch (e) { lines.push(`⚠️ *${d.title}*: ${e instanceof Error ? e.message : '못 바꿨어요'}`); }
   }
   return { text: `👥 담당을 바꿨어요 · <@${slackUser}>\n${lines.join('\n')}` };
+}
+
+
+// ── 업무 하나 묻기 · 날짜 옮기기 · 넘기기 ──────────────────────
+type Def = Awaited<ReturnType<typeof listTaskDefinitions>>[number];
+const REPEAT_LABEL: Record<string, string> = { daily: '매일', weekdays: '평일마다', weekly_days: '매주', weekly: '매주' };
+
+/** 이름에 query 가 들어간 업무(완전히 같은 이름을 먼저) */
+async function findDefs(ctx: SlackCtx, query: string): Promise<Def[]> {
+  const n = norm(query);
+  const defs = (await listTaskDefinitions(ctx.db)).filter((d) => norm(d.title).includes(n));
+  return defs.sort((a, b) => Number(norm(b.title) === n) - Number(norm(a.title) === n));
+}
+
+/** 가까운 회차의 상태(오늘·이번 주·지난 업무에서) */
+async function nearOccurrences(ctx: SlackCtx): Promise<Map<number, Occurrence>> {
+  const today = kstDate(ctx.now);
+  const monday = weekStartOf(today);
+  const occs = [...await getTodayOccurrences(ctx.db, today), ...await getPastOccurrences(ctx.db, today),
+    ...Object.values(await getWeekView(ctx.db, monday)).flat(), ...await getWeekGoals(ctx.db, monday)];
+  const m = new Map<number, Occurrence>();
+  for (const o of occs) if (!m.has(o.taskId)) m.set(o.taskId, o);
+  return m;
+}
+
+function whenText(d: Def): string {
+  if (d.repeat !== 'none') {
+    const days = d.weekdays?.length ? ` ${d.weekdays.map((w) => '월화수목금토일'[w]).join('·')}` : '';
+    return `${REPEAT_LABEL[d.repeat] ?? '반복'}${d.repeat === 'weekly_days' || d.repeat === 'weekly' ? days : ''}${d.endDate ? ` (~${formatDateLabel(d.endDate)})` : ''}`;
+  }
+  if (d.kind === 'weekly') return `${formatDateLabel(d.startDate)} ~ ${d.dueDate ? `${formatDateLabel(d.dueDate)} 마감` : '기간 업무'}`;
+  return formatDateLabel(d.startDate);
+}
+
+export async function taskInfo(ctx: SlackCtx, query: string): Promise<Msg> {
+  const defs = (await findDefs(ctx, query)).slice(0, 5);
+  if (!defs.length) return { text: `'${query}' 이(가) 들어간 업무를 못 찾았어요. 업무 이름의 한 단어로 물어봐 주세요. 예: \`검수 누가 해?\`` };
+  const members = await listActiveMembers(ctx.db);
+  const nameOf = (id: number | null) => members.find((m) => m.id === id)?.name ?? '?';
+  const near = await nearOccurrences(ctx);
+  const st = (s?: string) => (s === 'done' ? '✅ 완료' : s === 'doing' ? '🔄 진행 중' : '⬜ 아직 안 함');
+  const body = defs.map((d) => {
+    const o = near.get(d.id);
+    const who = d.assigneeIds.length ? d.assigneeIds.map(nameOf).join(', ') : d.parts.length ? '파트별' : '담당 없음';
+    const lines = [`▪️  *${d.title.replace(/[<>&]/g, '')}*`, `        🗓️ ${whenText(d)}   👤 ${who}${o ? `   ${st(o.status)}` : ''}`];
+    if (o && o.parts.length) {
+      const done = o.parts.filter((p) => p.status === 'done').length;
+      lines.push(`        파트 ${done}/${o.parts.length} 끝남 · ${o.parts.map((p) => `${p.status === 'done' ? '✅' : '⬜'} ${p.title}${p.assignee ? `(${p.assignee.name})` : ''}`).join('  ')}`);
+    }
+    return lines.join('\n');
+  }).join('\n\n');
+  return {
+    text: `🔎 '${query}' 업무`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `🔎 *'${query.replace(/[<>&]/g, '')}' 업무 ${defs.length}개*` } },
+      { type: 'section', text: { type: 'mrkdwn', text: body.slice(0, 2900) } },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `/task 검수 금요일로 미뤄 줘` · `/task 검수 민지한테 넘겨 줘` · `/task 수정 검수`' }] },
+    ],
+  };
+}
+
+/** 하나로 좁히기: 여럿이면 이름을 더 말해 달라고 */
+async function pickOne(ctx: SlackCtx, query: string): Promise<Def | Msg> {
+  const defs = await findDefs(ctx, query);
+  if (!defs.length) return { text: `'${query}' 이(가) 들어간 업무를 못 찾았어요.` };
+  if (defs.length > 1 && norm(defs[0].title) !== norm(query)) {
+    return { text: `'${query}' 이(가) 들어간 업무가 ${defs.length}개예요. 이름을 더 정확히 말해 주세요.\n${defs.slice(0, 8).map((d) => `• ${d.title.replace(/[<>&]/g, '')} (${whenText(d)})`).join('\n')}` };
+  }
+  return defs[0];
+}
+
+const confirmMsg = (head: string, lines: string[], action: string, value: string, admin: boolean): Msg => ({
+  text: head,
+  blocks: [
+    { type: 'section', text: { type: 'mrkdwn', text: `${head}\n${lines.join('\n')}${admin ? '' : '\n_관리자가 승인하면 반영돼요._'}`.slice(0, 2900) } },
+    { type: 'actions', elements: [
+      { type: 'button', style: 'primary', text: { type: 'plain_text', text: admin ? '바꾸기' : '요청 보내기' }, action_id: action, value },
+      { type: 'button', text: { type: 'plain_text', text: '취소' }, action_id: 'onsite_cancel', value: 'x' },
+    ] },
+  ],
+});
+
+/** 새 날짜: 기간 업무는 마감, 날짜 업무는 그날. 반복 업무는 사이트에서 */
+export async function planMove(ctx: SlackCtx, user: User, query: string, when: string): Promise<Msg> {
+  const d = await pickOne(ctx, query);
+  if ('text' in d && !('id' in d)) return d as Msg;
+  const def = d as Def;
+  if (def.repeat !== 'none') return { text: `*${def.title}* 은(는) 반복 업무라 여기서는 날짜를 못 옮겨요. \`/task 수정 ${def.title}\` 로 고쳐 주세요.` };
+  const today = kstDate(ctx.now);
+  const base = def.kind === 'weekly' ? def.dueDate ?? def.startDate : def.startDate;
+  const target = /^[+-]\d+$/.test(when) ? addDays(base, Number(when)) : resolveDay(when, today);
+  if (!target) return { text: `'${when}' 이 언제인지 모르겠어요. \`금요일로\`, \`12/30으로\`, \`하루\` 처럼 말해 주세요.` };
+  const what = def.kind === 'weekly' ? '마감' : '날짜';
+  return confirmMsg(`🗓️ *이렇게 옮길까요?*`, [`• *${def.title.replace(/[<>&]/g, '')}* ${what}: ${formatDateLabel(base)} → *${formatDateLabel(target)}*`],
+    'move_apply', JSON.stringify({ t: def.id, d: target }), user.role === 'admin');
+}
+
+export async function applyMove(ctx: SlackCtx, slackUser: string, value: string, after: (taskId: number) => Promise<void>): Promise<Msg> {
+  const user = await findUserBySlack(ctx.db, slackUser) as User | null;
+  if (!user) return { text: NOT_LINKED_TEXT };
+  const { t, d } = JSON.parse(value) as { t: number; d: string };
+  const def = (await listTaskDefinitions(ctx.db)).find((x) => x.id === t);
+  if (!def) return { text: '⚠️ 지워진 업무예요.' };
+  const { id: _id, ...rest } = def;
+  void _id;
+  const input = def.kind === 'weekly'
+    ? { ...rest, dueDate: d, startDate: d < def.startDate ? d : def.startDate }
+    : { ...rest, startDate: d };
+  try {
+    if (user.role !== 'admin') {
+      await createRequest(ctx.db, user.id, input, ctx.now, t);
+      return { text: `📝 *${def.title}* 을(를) ${formatDateLabel(d)}(으)로 옮기는 요청을 보냈어요 · <@${slackUser}>` };
+    }
+    await updateTask(ctx.db, t, input);
+    await after(t);
+    return { text: `✅ *${def.title}* 을(를) *${formatDateLabel(d)}* (으)로 옮겼어요 · <@${slackUser}>` };
+  } catch (e) { return { text: `⚠️ ${e instanceof Error ? e.message : '못 옮겼어요'}` }; }
+}
+
+/** "검수 민지한테 넘겨 줘": 내가 맡았으면 나 → 민지, 담당이 한 명이면 그 사람 → 민지, 아니면 민지 추가 */
+export async function planHandoff(ctx: SlackCtx, user: User, query: string, to: string): Promise<Msg | null> {
+  const members = await listActiveMembers(ctx.db);
+  const p = findMember(members, to);
+  if (!p) return { text: `'${to}' 님을 팀원에서 못 찾았어요.` };
+  const defs = await findDefs(ctx, query);
+  if (!defs.length) return null; // 없는 업무면 새 업무 등록으로
+  const d = await pickOne(ctx, query);
+  if (!('id' in d)) return d as Msg;
+  const def = d as Def;
+  const all = [...new Set([...def.assigneeIds, ...def.parts.flatMap((x) => (x.assigneeId ? [x.assigneeId] : []))])];
+  if (all.includes(p.id) && all.length === 1) return { text: `*${def.title}* 은(는) 이미 ${p.name} 님 담당이에요.` };
+  const from = all.includes(user.id) ? user.id : all.length === 1 ? all[0] : null;
+  const fromName = members.find((m) => m.id === from)?.name ?? '';
+  const op: AssignOp = { t: def.id, o: from, n: p.id };
+  const line = from ? `• *${def.title.replace(/[<>&]/g, '')}*: ${fromName} → ${p.name}` : `• *${def.title.replace(/[<>&]/g, '')}*: ${p.name} 추가`;
+  return confirmMsg('👥 *이렇게 넘길까요?*', [line + (def.repeat !== 'none' ? ' _(반복 업무: 모든 날에 적용)_' : '')], 'assign_apply', JSON.stringify([op]), user.role === 'admin');
 }

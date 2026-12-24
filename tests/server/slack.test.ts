@@ -445,4 +445,45 @@ describe('slack /task', () => {
     expect(await owners()).toEqual([member]);
     expect((await listPendingRequests(db)).length).toBe(1);
   });
+
+  it('answers questions about one task and moves or hands it off after a confirm', async () => {
+    const id = await createTask(db, admin, { title: '모의고사 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [member] });
+    const say = async (t: string, user = 'UADMIN') => { responses = []; await run(onCommand(cmd({ user_id: user, text: t }), ctx)); return responses.at(-1)!.body as { text: string; blocks?: { elements?: { action_id: string; value: string }[] }[] }; };
+    const valueOf = (m: { blocks?: { elements?: { action_id: string; value: string }[] }[] }, a: string) => m.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === a)!.value;
+    const press = (a: string, value: string, user = 'UADMIN') => run(onInteraction({ type: 'block_actions', user: { id: user }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: a, value }] } as never, ctx));
+    const def = async () => (await listTaskDefinitions(db)).find((d) => d.id === id)!;
+    const info = JSON.stringify(await say('검수 누가 해?'));
+    expect(info).toContain('모의고사 검수');
+    expect(info).toContain('민지');
+    // 날짜 옮기기
+    const mv = await say('검수 금요일로 미뤄줘');
+    expect(JSON.stringify(mv)).toContain('12/25(금)');
+    await press('move_apply', valueOf(mv, 'move_apply'));
+    expect((await def()).startDate).toBe('2026-12-25');
+    // 넘기기: 민지 → 운영자
+    const ho = await say('검수 운영자한테 넘겨줘');
+    expect(JSON.stringify(ho)).toContain('민지 → 운영자');
+    await press('assign_apply', valueOf(ho, 'assign_apply'));
+    expect((await def()).assigneeIds).toEqual([admin]);
+    // 없는 업무 이름이면 묻기 답에서 못 찾았다고
+    expect(JSON.stringify(await say('회계 누가 해?'))).toContain('못 찾았어요');
+  });
+
+  it('adds me to every branch but one over a date range ("최러기" = 최상위권 러셀 기숙)', async () => {
+    await createLecture(db, { title: '최상위권 러셀 기숙', weekday: 3, slot: 'eve', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    await createLecture(db, { title: '대치점', weekday: 5, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    responses = [];
+    await run(onCommand(cmd({ user_id: 'UADMIN', text: '12/31-1/15일의 최러기를 뺀 모든 지점의 출근에 나를 넣어줘' }), ctx));
+    const m = responses.at(-1)!.body as { blocks: { elements?: { action_id: string; value: string }[] }[] };
+    const shown = JSON.stringify(m);
+    expect(shown).toContain('대치점');
+    expect(shown).toContain('최상위권 러셀 기숙 제외');
+    expect(shown).not.toContain('*최상위권 러셀 기숙*');
+    const v = m.blocks.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'onsite_apply')!.value;
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UADMIN' }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'onsite_apply', value: v }] } as never, ctx));
+    const days = await getOnsiteDays(db, '2026-12-31', '2027-01-15');
+    const all = days.flatMap((d) => d.lectures.map((l) => ({ t: l.title, me: l.staff.some((p) => p.name === '운영자') })));
+    expect(all.filter((x) => x.t !== '최상위권 러셀 기숙').every((x) => x.me)).toBe(true);
+    expect(all.filter((x) => x.t === '최상위권 러셀 기숙').some((x) => x.me)).toBe(false);
+  });
 });

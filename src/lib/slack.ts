@@ -20,6 +20,9 @@ export type SlackCommand =
   | { kind: 'unlink' }
   | { kind: 'help' }
   | { kind: 'chat'; say: 'hi' | 'thanks' }
+  | { kind: 'info'; query: string }
+  | { kind: 'move'; query: string; when: string }
+  | { kind: 'handoff'; query: string; to: string }
   | { kind: 'edit'; query: string }
   | { kind: 'mine' }
   | { kind: 'done'; query: string }
@@ -64,7 +67,7 @@ export function parseCommand(text: string): SlackCommand {
   const raw = text.trim();
   const t = normalizeAsk(raw);
   // 먼저 보는 말: "오늘 누가 뭐 해" → 팀 / "미완료", "안 끝난 거", "민지 못 끝낸 거"
-  if (/^(?:안녕|하이|hi|hello|ㅎㅇ)/i.test(t)) return { kind: 'chat', say: 'hi' };
+  if (/^(?:안녕|하이|hi|hello|ㅎㅇ|머지|뭐지|뭐야|뭔데|뭐임|ㅁㅈ|\?+)$|^(?:안녕|하이|hi|hello)/i.test(t)) return { kind: 'chat', say: 'hi' };
   if (/^(?:고마워|고맙|감사|땡큐|thx|thanks|ㄱㅅ|ㄳ)/i.test(t)) return { kind: 'chat', say: 'thanks' };
   if (/명령어|사용법|도움말|뭐\s*(?:물어볼|물어봐도)|뭘\s*물어|어떤\s*(?:거|걸|말)\s*(?:할|물어|알아)/.test(t)) return { kind: 'help' };
   // 마감: "오늘 마감", "마감 임박한 거", "곧 마감인 거", "마감 얼마 안 남은 거"
@@ -74,9 +77,48 @@ export function parseCommand(text: string): SlackCommand {
   if (who0) return { kind: 'team', days: who0[1] === '내일' ? 1 : who0[1] === '모레' ? 2 : 0 };
   const left0 = t.match(/^(?:([가-힣]{2,4})\s*(?:님|씨)?\s*(?:의|가|이|는)?\s*)?(?:미완료|안\s*끝난|못\s*끝낸|아직\s*안\s*(?:한|끝난)|안\s*한)\s*(?:거|것|일|업무)?\s*(?:뭐\s*있어|뭐야|알려\s*(?:줘|주세요)?|있어)?\s*[?？]?$/);
   if (left0) return left0[1] && !/^(?:내|나|제|저|우리)$/.test(left0[1]) ? { kind: 'person', name: left0[1] } : { kind: 'mine' };
+  const qa = parseAsk(raw, t);
+  if (qa) return qa;
   const r = parseCore(t);
   if (r.kind !== 'create') return r;
   return parseExtra(t) ?? { kind: 'create', title: raw };
+}
+
+// 업무 이름이 아니라 날짜·사람·출근 얘기인 말("오늘 일정 어떻게 돼", "내 출근 언제야")
+const TIME_WORD = /^(?:내|나|저|제|우리|팀|전체)(?:\s|$)|오늘|내일|모레|어제|그저께|이번\s*주|다음\s*주|지난\s*주|주말|출근|강의|현장|근무|^(?:업무|할\s*일|일정|일)$/;
+const DATE_PHRASE = /(?:다음\s*주\s*|이번\s*주\s*)?[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}\s*일?|(?:^|\s)\d{1,2}일|오늘|내일|모레|다음\s*주|이번\s*주\s*말/;
+
+/**
+ * 업무 하나에 대한 질문과 부탁
+ * - 묻기: "검수 누가 해?", "검수 담당 누구야", "검수 언제까지야", "검수 끝났어?", "검수 어떻게 됐어"
+ * - 날짜 옮기기: "검수 금요일로 미뤄 줘", "검수 마감 12/30으로 바꿔 줘", "검수 하루 미뤄 줘"
+ * - 넘기기: "검수 민지한테 넘겨 줘"
+ */
+function parseAsk(raw: string, t: string): SlackCommand | null {
+  const q = (s: string) => s.trim().replace(/\s*(?:업무|일|건)$/, '').replace(/\s*(?:은|는|이|가|을|를)$/, '').trim();
+  // "검수 끝났어?" — 물음표가 있으면 완료 처리가 아니라 묻기
+  const doneQ = /[?？]\s*$/.test(raw) && t.match(/^(.+?)\s*(?:은|는|이|가)?\s*(?:다\s*)?(?:끝났어|끝났나|했어|했나|됐어|됐나|완료\s*(?:됐어|했어|됐나))$/);
+  if (doneQ && q(doneQ[1]) && !TIME_WORD.test(q(doneQ[1]))) return { kind: 'info', query: q(doneQ[1]) };
+  const info = t.match(/^(.+?)\s*(?:은|는|이|가|을|를)?\s*(?:누가\s*(?:해|하지|해야\s*돼|맡았어|맡았지|담당(?:이야)?)|담당(?:자)?\s*(?:누구(?:야)?|는\s*누구(?:야)?|가\s*누구(?:야)?)|누구\s*(?:거|꺼|담당|일)(?:야)?|언제(?:까지)?\s*(?:야|해|하지|해야\s*돼|마감이야|였지)?|마감\s*(?:이\s*)?(?:언제(?:야)?|일(?:이\s*언제야)?|며칠이야)|어떻게\s*(?:됐어|돼|되고\s*있어|돼\s*가)|진행\s*(?:상황|상태|어떻게\s*돼)?|상태|정보|어디까지\s*(?:했어|됐어)|몇\s*(?:파트|개)\s*(?:남았어|했어))$/);
+  if (info && q(info[1]) && !TIME_WORD.test(q(info[1])) && !/^(?:누가|누구|뭐|언제)/.test(info[1])) return { kind: 'info', query: q(info[1]) };
+  // 날짜 옮기기
+  const mv = t.match(/^(.+?)\s*(?:으로|로)\s*(?:미뤄|미루|옮겨|연기|바꿔|변경|당겨|조정)\s*(?:줘|주세요|해\s*줘|할래|해|하자)?$/);
+  if (mv && !/대신|출근|강의|현장/.test(t)) {
+    const m = new RegExp(DATE_PHRASE.source).exec(mv[1]);
+    if (m) {
+      const query = q(mv[1].slice(0, m.index).replace(/\s*(?:마감일|마감|날짜|기한)\s*(?:을|를)?\s*$/, '').replace(/\s*(?:을|를)$/, ''));
+      if (query && !TIME_WORD.test(query)) return { kind: 'move', query, when: mv[1].slice(m.index).trim() };
+    }
+  }
+  const shift = t.match(/^(.+?)\s*(?:을|를)?\s*(?:(?:마감|날짜)\s*)?(하루|이틀|사흘|일주일|한\s*주|\d+\s*일)\s*(?:만|더)?\s*(미뤄|미루|연기|늦춰|당겨|앞당겨)\s*(?:줘|주세요|해\s*줘|할래)?$/);
+  if (shift && q(shift[1])) {
+    const n = /하루/.test(shift[2]) ? 1 : /이틀/.test(shift[2]) ? 2 : /사흘/.test(shift[2]) ? 3 : /일주일|한\s*주/.test(shift[2]) ? 7 : Number(shift[2].replace(/\D/g, ''));
+    return { kind: 'move', query: q(shift[1]).replace(/\s*(?:마감|날짜)$/, ''), when: `${/당겨/.test(shift[3]) ? '-' : '+'}${n}` };
+  }
+  // 넘기기: "검수 민지한테 넘겨 줘" (사람이 앞에 오면 "민지한테 검수 맡겨 줘" = 새 업무 등록)
+  const ho = t.match(/^(.+?)\s*(?:을|를)?\s*([가-힣]{2,4})\s*(?:님|씨)?\s*(?:한테|에게|께)\s*(?:넘겨|토스|패스|인계|넘길게|넘기기|맡겨)\s*(?:줘|주세요|해\s*줘|할게|해)?$/);
+  if (ho && q(ho[1])) return { kind: 'handoff', query: q(ho[1]), to: ho[2] };
+  return null;
 }
 
 /** 기본 규칙이 등록으로 읽은 말 중에서 질문·명령으로 보이는 것 */

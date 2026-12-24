@@ -11,7 +11,7 @@ import {
   DM_HELP_TEXT, looksLikeQuestion, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
-import { MORE_KINDS, answerMore, applyAssign, applyOnsite, redrawMore } from './slack-more';
+import { MORE_KINDS, answerMore, applyAssign, applyMove, applyOnsite, redrawMore } from './slack-more';
 import {
   createTask, deleteTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
 } from '@/lib/tasks';
@@ -509,6 +509,16 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
             const view = buildTaskModal({ title: initial?.title ?? title, today: kstDate(ctx.now), members: await listActiveMembers(ctx.db), me: user.id, meta: { ...meta, asRequest: user.role !== 'admin' }, initial: initial ?? undefined });
             await ctx.slack.call('views.open', { trigger_id: p.trigger_id, view });
           } catch (e) { console.warn('[slack] open_create', e); }
+        },
+      };
+    }
+    if (act && act.action_id === 'move_apply') {
+      const value = act.value ?? '';
+      return {
+        reply: null,
+        later: async () => {
+          const msg = await applyMove(ctx, p.user.id, value, async (t) => { await syncSlackMessage(ctx, t); }).catch((e) => ({ text: errText(e) }));
+          if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
         },
       };
     }

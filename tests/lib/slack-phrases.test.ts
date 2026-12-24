@@ -73,6 +73,18 @@ describe('parseCommand: 다양한 말투', () => {
     ['저작권 확인', 'create'],
     ['오늘 회의 준비하기', 'create'],
     ['내일 발표 자료', 'create'],
+    ['검수 누가 해?', 'info'],
+    ['검수 담당 누구야', 'info'],
+    ['모의고사 검수 언제까지야', 'info'],
+    ['검수 끝났어?', 'info'],
+    ['검수 어떻게 됐어', 'info'],
+    ['검수 진행 상황', 'info'],
+    ['검수 금요일로 미뤄줘', 'move'],
+    ['검수 마감 12/30으로 바꿔줘', 'move'],
+    ['검수 하루 미뤄줘', 'move'],
+    ['검수 이틀 당겨줘', 'move'],
+    ['검수 민지한테 넘겨줘', 'handoff'],
+    ['검수 끝났어', 'done'],
   ];
   it.each(cases)('%s → %s', (text, kind) => { expect(parseCommand(text).kind).toBe(kind); });
   it('keeps the original wording as the task title', () => {
