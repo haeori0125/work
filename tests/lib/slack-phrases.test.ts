@@ -85,6 +85,12 @@ describe('parseCommand: 다양한 말투', () => {
     ['검수 이틀 당겨줘', 'move'],
     ['검수 민지한테 넘겨줘', 'handoff'],
     ['검수 끝났어', 'done'],
+    ['이번주 남은 할일 나를 포함한 전체 기준', 'week'],
+    ['남은 업무 전체', 'week'],
+    ['팀 전체 남은 거', 'week'],
+    ['내일 모두 할 일', 'team'],
+    ['전체 밀린 업무', 'overdue'],
+    ['금요일 전체 할 일', 'day'],
   ];
   it.each(cases)('%s → %s', (text, kind) => { expect(parseCommand(text).kind).toBe(kind); });
   it('keeps the original wording as the task title', () => {

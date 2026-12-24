@@ -73,6 +73,17 @@ export function parseCommand(text: string): SlackCommand {
   // 마감: "오늘 마감", "마감 임박한 거", "곧 마감인 거", "마감 얼마 안 남은 거"
   const dl = t.match(/^(?:(내|나)\s*)?(?:오늘|이번\s*주|곧|다가오는)?\s*(?:마감|데드라인|기한)\s*(?:임박(?:한)?|인|이|가|얼마\s*안\s*남은|다가오는|언제(?:야)?|뭐(?:야)?|있어|되는)?\s*(?:거|것|업무|일)?\s*(?:뭐\s*있어|뭐야|알려\s*줘|보여\s*줘)?$/);
   if (dl && !/지난|넘은/.test(t)) return { kind: 'deadline', mine: !!dl[1] };
+  // "나를 포함한 전체", "팀 전체 남은 거", "모두 할 일": 내 것만이 아니라 팀 전체
+  if (/전체|모두|다들|전원|모든\s*사람|우리\s*팀|팀\s*(?:전체|업무|할\s*일)|^팀\s/.test(t) && !/출근|강의|현장|근무|나와|나오/.test(t) && !/완료|끝났|끝냈|삭제|지워|수정|고쳐|맡겨|등록|추가해|빼|대신/.test(t)) {
+    const off = /다음\s*주/.test(t) ? 1 : /지난\s*주/.test(t) ? -1 : 0;
+    if (/밀린|지난\s*업무|늦은|지연/.test(t)) return { kind: 'overdue', mine: false };
+    if (/마감|기한/.test(t)) return { kind: 'deadline', mine: false };
+    if (/이번\s*주|다음\s*주|지난\s*주/.test(t)) return { kind: 'week', offset: off, mine: false };
+    const d = t.match(/^(?:.*?\s)?(오늘|내일|모레)(?:\s|$)/);
+    if (d) return { kind: 'team', days: d[1] === '내일' ? 1 : d[1] === '모레' ? 2 : 0 };
+    if (/[월화수목금토일]요일|\d{1,2}\s*[/.월]\s*\d{1,2}|\d{1,2}일(?!정)/.test(t)) return { kind: 'day', when: t, mine: false };
+    if (/남은|안\s*끝난/.test(t) || (/전체|모두|다들|전원/.test(t) && /할\s*일|업무|일정|뭐\s*(?:해|있)/.test(t))) return { kind: 'week', offset: 0, mine: false };
+  }
   const who0 = /나와|나오|출근|강의|현장|근무/.test(t) ? null : t.match(/^(오늘|내일|모레)\s*(?:누가|누구|다들|팀|전체)/);
   if (who0) return { kind: 'team', days: who0[1] === '내일' ? 1 : who0[1] === '모레' ? 2 : 0 };
   const left0 = t.match(/^(?:([가-힣]{2,4})\s*(?:님|씨)?\s*(?:의|가|이|는)?\s*)?(?:미완료|안\s*끝난|못\s*끝낸|아직\s*안\s*(?:한|끝난)|안\s*한)\s*(?:거|것|일|업무)?\s*(?:뭐\s*있어|뭐야|알려\s*(?:줘|주세요)?|있어)?\s*[?？]?$/);
