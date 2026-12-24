@@ -204,8 +204,10 @@ export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promi
   const today = kstDate(ctx.now);
   const offset = /다음\s*주|담주|차주/.test(text) ? 1 : 0;
   const monday = addDays(weekStartOf(today), offset * 7);
-  const from = offset ? monday : today;
-  const days = await getOnsiteDays(ctx.db, from, addDays(monday, 6));
+  // 날짜를 말하면(1/2, 1월 2일) 그날만, 아니면 이번 주(남은 날) · 다음 주
+  const exact = /\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}/.test(text) ? resolveDay(text, today) : null;
+  const from = exact ?? (offset ? monday : today);
+  const days = await getOnsiteDays(ctx.db, from, exact ?? addDays(monday, 6));
   const members = await listActiveMembers(ctx.db);
   const t = norm(text);
 
@@ -216,7 +218,6 @@ export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promi
   if (!pickedTitles.length && !/출근|현장|강의|수업|근무|지점/.test(text)) return null;
   // 요일 · 날짜
   const wds = [...text.matchAll(/([월화수목금토일])(?:요일)?(?=\s|$|에|,|요일|은|는)/g)].map((m) => '월화수목금토일'.indexOf(m[1]));
-  const exact = /\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}/.test(text) ? resolveDay(text, today) : null;
   // 오후 · 저녁
   const slot = /저녁|밤/.test(text) ? 'eve' : /오후|낮/.test(text) ? 'pm' : null;
 
@@ -276,8 +277,13 @@ export async function planOnsite(ctx: SlackCtx, user: User, text: string): Promi
     }
   }
   if (add && !pickedTitles.length && !wds.length && !exact) return { text: '어느 강의에 넣을지 지점이나 요일을 같이 말해 주세요. 예: `/task 목요일 대치 나 추가`' };
+  if (!views.length && exact && !days.some((d) => d.lectures.length)) return { text: `${formatDateLabel(exact)}에는 현장 강의가 없어요.` };
+  if (!views.length && exact) {
+    const here = days.flatMap((d) => d.lectures).map(lectureLine).join('\n');
+    return { text: `${formatDateLabel(exact)} 출근에서 바꿀 게 없어요. 그날 출근은 이래요.\n${here}${skipped.length ? `\n${skipped.join('\n')}` : ''}` };
+  }
   if (!views.length) {
-    return { text: `바꿀 출근을 찾지 못했어요.${skipped.length ? `\n${skipped.join('\n')}` : ''}\n\`/task ${offset ? '다음 주' : '이번 주'} 강의\` 로 일정을 확인해 보세요.` };
+    return { text: `바꿀 출근을 찾지 못했어요.${skipped.length ? `\n${skipped.join('\n')}` : ''}\n채널 입력창에 \`/task ${offset ? '다음 주' : '이번 주'} 출근\` 을 쓰면 일정을 볼 수 있어요.` };
   }
   // 멤버는 자기 출근이 걸린 변경만(관리자는 모두)
   if (user.role !== 'admin' && !views.every((v) => v.op.u === user.id || (swap && (off?.id === user.id || on?.id === user.id)))) {

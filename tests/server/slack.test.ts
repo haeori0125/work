@@ -361,6 +361,8 @@ describe('slack /task', () => {
     expect(await staff()).toEqual(['김승하']);
     // 멤버가 남의 출근을 바꾸려 하면 막힘
     expect((await plan('목요일 강남 김승하 빼 줘', 'UMEM')).text).toContain('관리자만');
+    // 다음 주를 넘어 날짜로 말해도(1/7은 2주 뒤 목요일)
+    expect(JSON.stringify(await plan('1/7일 출근에서 민지 빼줘', 'UADMIN'))).toContain('1/7(목)');
     // 멤버: 이번 주 출근 나 빼 줘 (원래대로 되돌린 뒤)
     await press('UADMIN', JSON.stringify([{ l: lec, d: '2026-12-24', u: seung, k: null, w: 0 }, { l: lec, d: '2026-12-24', u: member, k: null, w: 1 }]));
     const out = await plan('이번 주 출근 나 빼 줘', 'UMEM');
