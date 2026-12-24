@@ -250,6 +250,12 @@ describe('slack /task', () => {
     expect(await said('지금 내가 남은 업무 뭐있어')).toContain('오늘 검수');
     expect(await said('오늘')).toContain('오늘 할 일');
     expect(await said('안녕')).toContain('이렇게 말해 주면');
+    // 이름으로 완료: 하나면 바로, 여럿이면 고르기, 없으면 안내
+    const id2 = await createTask(db, admin, { title: '오늘 검수 2차', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    expect(await said('검수 완료')).toContain('2개예요');
+    expect(await said('2차 끝났어')).toContain('완료했어요');
+    expect((await getOneOffOccurrence(db, id2))?.status).toBe('done');
+    expect(await said('없는일 완료')).toContain('남은 업무가 없어요');
     expect(calls[0].method).toBe('chat.postMessage');
     expect((calls[0].body as { channel: string }).channel).toBe('DMEM');
   });

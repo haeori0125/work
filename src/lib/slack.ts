@@ -21,6 +21,7 @@ export type SlackCommand =
   | { kind: 'help' }
   | { kind: 'edit'; query: string }
   | { kind: 'mine' }
+  | { kind: 'done'; query: string }
   | { kind: 'team'; days: number }
   | { kind: 'create'; title: string };
 
@@ -33,6 +34,10 @@ export function parseCommand(text: string): SlackCommand {
   const edit = t.match(/^(?:수정|edit)(?:\s+(.*))?$/i);
   if (edit) return { kind: 'edit', query: (edit[1] ?? '').trim() };
   if (/^(?:도움말|help|\?)$/i.test(t)) return { kind: 'help' };
+  // 업무 끝내기: "완료 검수", "검수 완료", "검수 끝났어", "검수 다 했어"
+  const done = t.match(/^(?:완료|끝|done)\s+(.+)$/i)
+    ?? t.match(/^(.+?)\s*(?:을|를)?\s*(?:완료(?:했어(?:요)?|함|요)?|끝(?:났어|냈어|났어요|냈어요|남|냄)|다\s*했어(?:요)?|done)\s*[.!~]*$/i);
+  if (done && done[1].trim()) return { kind: 'done', query: done[1].trim() };
   // 목록 보기: "오늘", "팀", "전체" → 팀 전체 / "내 업무", "남은 거 뭐 있어?" 같은 질문 → 내 남은 업무
   const day = t.match(/^(오늘|내일|모레|팀|전체|today|tomorrow|team)\s*(?:(?:팀|전체)\s*)?(?:할\s*일|업무|일정)?\s*(?:뭐\s*(?:있어|야)?|알려\s*줘|보여\s*줘)?\s*[?？]?$/i);
   if (day) return { kind: 'team', days: /내일|tomorrow/i.test(day[1]) ? 1 : day[1] === '모레' ? 2 : 0 };
@@ -47,6 +52,7 @@ export const DM_HELP_TEXT = [
   '안녕하세요! 이렇게 말해 주면 알아들어요 🙂',
   '• *내 업무* · *남은 거 뭐 있어?* → 내가 아직 안 끝낸 업무',
   '• *오늘* · *내일* · *모레* → 그날 팀 전체 할 일',
+  '• *검수 완료* · *검수 끝났어* → 그 업무를 완료로 (여러 개면 골라요)',
   '• *연결 123456* → Team Task 계정 연결 (설정 → 슬랙 연결에서 코드 받기)',
   '• *해제* → 슬랙 연결 끊기',
   '업무 등록·수정은 채널에서 `/task 할 일`, `/task 수정` 으로 해 주세요.',
@@ -58,6 +64,7 @@ export const HELP_TEXT = [
   '• `/task 연결 123456` : Team Task 설정 → 슬랙 연결에서 받은 코드로 계정 연결',
   '• `/task 내 업무` : 내가 아직 안 끝낸 업무 (`/task 남은 거 뭐 있어?` 처럼 물어봐도 돼요)',
   '• `/task 오늘` · `/task 내일` : 그날 팀 전체 할 일',
+  '• `/task 완료 검수` : 이름에 \'검수\'가 들어간 남은 업무를 완료로',
   '• `/task 수정` : 업무 고치기 (`/task 수정 단어` 로 찾기)',
   '• `/task 해제` : 슬랙 연결 끊기',
   '관리자가 등록하면 바로 업무가 되고, 멤버가 등록하면 관리자 승인을 기다리는 요청이 돼요.',
@@ -278,7 +285,7 @@ export type ListItem = { taskId: number; key: string; title: string; who?: strin
 export type ListKind = string;
 const MAX_BLOCKS = 50;
 
-function buildTaskList(opts: {
+export function buildTaskList(opts: {
   kind: ListKind; head: string; text: string; groups: { label: string; items: ListItem[] }[]; siteUrl: string; mentions?: Record<string, string>;
 }) {
   const name = (n: string) => (opts.mentions?.[n] ? `<@${opts.mentions[n]}>` : esc(n));

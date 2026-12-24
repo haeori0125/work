@@ -7,7 +7,7 @@ import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
 import { createRequest } from '@/lib/requests';
 import {
-  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import {
@@ -56,6 +56,15 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
     return {
       reply: null,
       later: async () => { await say((await unlinkSlack(ctx.db, { slackUserId: slackUser })) ? '연결을 끊었어요.' : '연결된 계정이 없어요.'); },
+    };
+  }
+  if (cmd.kind === 'done') {
+    return {
+      reply: null,
+      later: async () => {
+        try { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, cmd.query)) }); }
+        catch (e) { await say(errText(e)); }
+      },
     };
   }
   if (cmd.kind === 'mine' || cmd.kind === 'team') {
@@ -110,6 +119,38 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
   };
 }
 
+/**
+ * 이름으로 업무 끝내기: 오늘 할 일 + 지난 업무 중 아직 안 끝난 것에서 찾는다(내 것을 먼저).
+ * 하나면 바로 완료, 여럿이면 골라 누르게, 파트가 있으면 사이트로
+ */
+async function finishByName(ctx: SlackCtx, slackUser: string, query: string): Promise<Record<string, unknown>> {
+  const user = await findUserBySlack(ctx.db, slackUser);
+  if (!user) return { text: NOT_LINKED };
+  const today = kstDate(ctx.now);
+  const norm = (x: string) => x.toLowerCase().replace(/\s+/g, '');
+  const q = norm(query);
+  const open = [...await getTodayOccurrences(ctx.db, today), ...await getPastOccurrences(ctx.db, today)]
+    .filter((o) => o.status !== 'done' && norm(o.title).includes(q));
+  const mine = open.filter((o) => isMineToFinish(o, user.id));
+  const found = mine.length ? mine : open;
+  if (!found.length) return { text: `'${query}' 이(가) 들어간 남은 업무가 없어요. *내 업무* 라고 물어보면 남은 업무를 보여 드려요.` };
+  if (found.length === 1 && !found[0].parts.length) {
+    const o = found[0];
+    await setStatus(ctx.db, user.id, o.taskId, o.occurrenceKey, 'done', ctx.now);
+    await syncSlackMessage(ctx, o.taskId);
+    return buildTaskList({
+      kind: 'd', siteUrl: ctx.siteUrl, head: `✅ *${o.title.replace(/[<>&]/g, '')}* 완료했어요`, text: `✅ ${o.title} 완료했어요`,
+      groups: [{ label: '잘못 눌렀으면 되돌리기를 눌러요', items: [itemOf({ ...o, status: 'done' }, { when: whenOf(o) })] }],
+    });
+  }
+  return buildTaskList({
+    kind: 'd', siteUrl: ctx.siteUrl,
+    head: found.length === 1 ? '파트가 있는 업무라 Team Task에서 파트를 체크해 주세요' : `'${query}' 이(가) 들어간 업무가 ${found.length}개예요. 끝낸 걸 눌러 주세요`,
+    text: `'${query}' 업무 고르기`,
+    groups: [{ label: '*남은 업무*', items: found.slice(0, 20).map((o) => itemOf(o, { when: whenOf(o) })) }],
+  });
+}
+
 // ── 봇 DM: 정해진 말만 알아듣고 답한다 ──────────────────────
 type SlackEvent = {
   type?: string; challenge?: string;
@@ -144,6 +185,7 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
           await post((await digestMessage(ctx, user.id)).msg);
           return;
         }
+        if (cmd.kind === 'done') { await post(await finishByName(ctx, slackUser, cmd.query)); return; }
         if (cmd.kind === 'team') { await post((await morningMessage(ctx, addDays(kstDate(ctx.now), cmd.days))).msg); return; }
         // 그 밖의 말(인사, 등록하려는 말 등)은 할 수 있는 말을 알려 준다
         await post({ text: DM_HELP_TEXT });
