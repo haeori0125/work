@@ -54,8 +54,15 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
       })),
     });
   };
-  const mineOnly = (c: SlackCommand, occs: Occurrence[]) => ('mine' in c && c.mine && user ? occs.filter((o) => assignedTo(o, user.id)) : occs);
-  const whose = (c: SlackCommand) => ('mine' in c && c.mine ? '내 ' : '');
+  // "민지 이번 주 할 일": 그 사람 것만
+  let other: { id: number; name: string } | null = null;
+  if ('who' in cmd && cmd.who && cmd.kind !== 'lecture') {
+    other = findMember(await listActiveMembers(ctx.db), cmd.who);
+    if (!other) return null;
+  }
+  const mineOnly = (c: SlackCommand, occs: Occurrence[]) => (other ? occs.filter((o) => assignedTo(o, other!.id))
+    : 'mine' in c && c.mine && user ? occs.filter((o) => assignedTo(o, user.id)) : occs);
+  const whose = (c: SlackCommand) => (other ? `${other.name} 님 ` : 'mine' in c && c.mine ? '내 ' : '');
 
   switch (cmd.kind) {
     case 'week': {
@@ -75,7 +82,8 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
       return list(`📅 *${formatDateLabel(date)} ${whose(cmd)}할 일 ${occs.length}개*`, [{ label: '*할 일*', items: occs }]);
     }
     case 'overdue': {
-      const occs = mineOnly(cmd, await getPastOccurrences(ctx.db, today)).filter((o) => !('mine' in cmd && cmd.mine && user) || isMineToFinish(o, user!.id));
+      const occs = mineOnly(cmd, await getPastOccurrences(ctx.db, today))
+        .filter((o) => (other ? isMineToFinish(o, other.id) : !('mine' in cmd && cmd.mine && user) || isMineToFinish(o, user!.id)));
       return list(occs.length ? `⏰ *밀린 ${whose(cmd)}업무 ${occs.length}개* · 날짜가 지났는데 아직 안 끝났어요` : '🎉 *밀린 업무가 없어요*',
         [{ label: '*지난 업무*', items: occs, when: true }]);
     }
@@ -139,11 +147,15 @@ export async function redrawMore(ctx: SlackCtx, slackUser: string, kind: string)
 
 /** "민지" → 김민지 (성 없이 불러도) */
 export function findMember<T extends { id: number; name: string }>(members: T[], raw: string): T | null {
-  const n = norm(raw).replace(/(님|씨)$/, '');
-  if (!n) return null;
-  return members.find((m) => norm(m.name) === n)
-    ?? members.find((m) => m.name.length >= 3 && norm(m.name.slice(1)) === n)
-    ?? null;
+  const n0 = norm(raw).replace(/(님|씨)$/, '');
+  if (!n0) return null;
+  // "이현은"처럼 이름 끝 글자가 조사처럼 보여도: 그대로 먼저, 안 되면 끝 조사를 뗀 이름으로
+  for (const n of [n0, n0.replace(/(?:은|는|이|가|의)$/, '')]) {
+    if (n.length < 2) continue;
+    const m = members.find((x) => norm(x.name) === n) ?? members.find((x) => x.name.length >= 3 && norm(x.name.slice(1)) === n);
+    if (m) return m;
+  }
+  return null;
 }
 
 /** "검수 시작", "검수 취소": 오늘·이번 주·지난 업무에서 이름으로 찾아 상태를 바꾼다(내 것을 먼저) */

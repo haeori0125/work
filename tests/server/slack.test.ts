@@ -329,6 +329,12 @@ describe('slack /task', () => {
     expect(await text('이번 주 할 일')).toContain('목요일 검수');
     expect(await text('목요일 할 일')).toContain('목요일 검수');
     expect(await text('금요일 할 일')).not.toContain('목요일 검수');
+    // 사람 + 기간
+    expect(await text('민지 이번 주 할 일')).toContain('목요일 검수');
+    expect(await text('민지 이번 주 할 일')).toContain('민지 님');
+    expect(await text('운영자 이번 주 할 일')).not.toContain('목요일 검수');
+    expect(await text('민지 목요일 업무')).toContain('목요일 검수');
+    expect(await text('민지 밀린 거')).toContain('어제 정리');
     expect(await text('민지 할 일', 'UADMIN')).toContain('어제 정리');
     expect(await text('밀린 업무')).toContain('어제 정리');
     expect(await text('목요일 검수 시작')).toContain('진행 중');

@@ -24,10 +24,10 @@ export type SlackCommand =
   | { kind: 'done'; query: string }
   | { kind: 'delete'; query: string }
   | { kind: 'team'; days: number }
-  | { kind: 'week'; offset: number; mine: boolean }
-  | { kind: 'day'; when: string; mine: boolean }
-  | { kind: 'overdue'; mine: boolean }
-  | { kind: 'deadline'; mine: boolean }
+  | { kind: 'week'; offset: number; mine: boolean; who?: string }
+  | { kind: 'day'; when: string; mine: boolean; who?: string }
+  | { kind: 'overdue'; mine: boolean; who?: string }
+  | { kind: 'deadline'; mine: boolean; who?: string }
   | { kind: 'person'; name: string }
   | { kind: 'undo'; query: string }
   | { kind: 'doing'; query: string }
@@ -91,8 +91,30 @@ export function parseCommand(text: string): SlackCommand {
       .replace(/\s+(?:은|는|이|가|의|님)(?=\s|$)/g, ' ')
       .trim();
     if (!left) return { kind: 'lecture', offset: weekOffset, mine, when };
-    const name = left.match(/^([가-힣A-Za-z]{2,10}?)\s*(?:님|씨)?\s*(?:의|은|는|이|가)?$/);
+    const name = left.match(/^([가-힣A-Za-z]{2,10})\s*(?:님|씨)?$/) ?? left.match(/^([가-힣A-Za-z]{2,10}?)\s*(?:님|씨)?\s*(?:의|은|는|이|가)$/);
     if (name) return { kind: 'lecture', offset: weekOffset, mine: false, who: name[1], when };
+  }
+  // 사람 + 기간: "민지 이번 주 할 일", "승하 금요일 업무", "이현은 밀린 거", "민지 마감 임박" (팀원이 아니면 서버에서 등록으로)
+  {
+    const weekW = /이번\s*주|금주|주간|다음\s*주|담주|차주|지난\s*주|저번\s*주|전주/;
+    const dayW = /[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}\s*일?/;
+    const overW = /밀린|놓친|못\s*한|미룬|마감\s*지난|기한\s*지난/;
+    const deadW = /마감\s*임박|임박|마감|기한|데드라인/;
+    if (weekW.test(t) || dayW.test(t) || overW.test(t) || deadW.test(t)) {
+      const left = t
+        .replace(new RegExp(`${weekW.source}|${dayW.source}|${overW.source}|${deadW.source}`, 'g'), ' ')
+        .replace(/할\s*일|업무|일정|목록|리스트|남은\s*(?:거|것|일)?|뭐(?:\s*(?:있어|있지|있나|야|남았어|남았지|해))?|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|좀|거|것|[?？!.~]/g, ' ')
+        .replace(/\s+(?:은|는|이|가|의|님|씨|한테)(?=\s|$)/g, ' ')
+        .trim();
+      const nm = left.match(/^([가-힣A-Za-z]{2,10})$/);
+      if (nm && !/^(?:내|나|제|저|나의|우리|팀|전체|오늘|내일|모레|이번|다음|지난)$/.test(nm[1])) {
+        const who = nm[1];
+        if (overW.test(t) && !weekW.test(t)) return { kind: 'overdue', mine: false, who };
+        if (deadW.test(t) && !weekW.test(t) && !dayW.test(t)) return { kind: 'deadline', mine: false, who };
+        if (dayW.test(t)) return { kind: 'day', when: t, mine: false, who };
+        if (weekW.test(t)) return { kind: 'week', offset: weekOffset, mine: false, who };
+      }
+    }
   }
   // 밀린 업무: "지난 업무", "밀린 거", "마감 지난 거", "놓친 일"
   if (ask(/지난/, /밀린/, /놓친/, /못\s*한/, /미룬/, /마감\s*지난/, /기한\s*지난/) && !/주/.test(t)) return { kind: 'overdue', mine };
