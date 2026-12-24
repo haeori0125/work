@@ -370,4 +370,16 @@ describe('slack /task', () => {
     await press('UMEM', v.value);
     expect(await staff()).toEqual([]);
   });
+
+  it('answers @Team Task mentions in the thread like /task (no modal there: create gives a button)', async () => {
+    await createTask(db, admin, { title: '오늘 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    const mention = (text: string) => run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UMEM', text: `<@UBOT> ${text}`, ts: '9.1', thread_ts: '5.5' } }, ctx));
+    await mention('내 업무');
+    expect(calls.at(-1)).toMatchObject({ method: 'chat.postMessage', body: { channel: 'C1', thread_ts: '5.5' } });
+    expect(JSON.stringify(calls.at(-1)!.body)).toContain('오늘 검수');
+    calls = [];
+    await mention('모의고사 검수');
+    expect(calls.map((c) => c.method)).toEqual(['chat.postMessage']);
+    expect(JSON.stringify(calls[0].body)).toContain('open_create');
+  });
 });

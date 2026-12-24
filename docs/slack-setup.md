@@ -36,11 +36,13 @@ oauth_config:
       - chat:write.public
       - im:write
       - im:history
+      - app_mentions:read
 settings:
   event_subscriptions:
     request_url: https://ineedcaffeine-sunduck.vercel.app/api/slack/events
     bot_events:
       - message.im
+      - app_mention
   interactivity:
     is_enabled: true
     request_url: https://ineedcaffeine-sunduck.vercel.app/api/slack/interactions
@@ -124,3 +126,12 @@ Vercel 프로젝트 → **Settings → Environment Variables**에 아래 두 값
 | `목요일 강남 민지 대신 승하`, `이번 주 출근 나 빼 줘`, `목요일 대치 나 추가` | 바꿀 내용을 보여 주고 [바꾸기]를 누르면 반영. 멤버는 자기 출근이 걸린 것만 |
 
 앞에 `내`를 붙이면(`내 금요일 할 일`, `이번 주 내 업무`) 내 것만 보여요.
+
+
+## 스레드에서 @Team Task 로 이어 말하기
+슬랙은 스레드 안에서 `/` 명령어를 막아 둬서, 스레드에서는 `@Team Task 다음 주는?` 처럼 봇을 불러요. `/task` 와 같은 말을 알아듣고 그 스레드에 답해요(등록·수정·삭제 창은 채널의 `/task` 로만 열려요. 등록은 [등록 창 열기] 버튼으로 이어져요).
+
+켜는 법 (api.slack.com/apps → Team Task)
+1. **Event Subscriptions** → **Enable Events** 켜기 → **Request URL** 에 `https://ineedcaffeine-sunduck.vercel.app/api/slack/events` → **Verified ✔** 확인
+2. 같은 화면 **Subscribe to bot events** → **Add Bot User Event** → `app_mention` 추가 → **Save Changes**
+3. 위쪽에 뜨는 **reinstall your app** 을 눌러 권한(`app_mentions:read`)을 승인

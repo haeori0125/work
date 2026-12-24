@@ -164,6 +164,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
             ? await editModal(ctx, items[0].id, user, channel)
             : buildPickModal(items, { channel });
           if (!view) { await say('업무를 찾을 수 없어요.'); return; }
+          if (!form.get('trigger_id')) { await say('고치는 창은 채널 입력창의 `/task` 로만 열 수 있어요. 채널에서 다시 써 주세요.'); return; }
           const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
           if (res.ok) await out.opened();
           else await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
@@ -215,7 +216,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
           }
         }
         const view = buildTaskModal({ title: initial?.title ?? cmd.title, today, members, me: user.id, meta, initial });
-        const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
+        const res = form.get('trigger_id') ? await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view }) : { ok: false, error: 'expired_trigger_id' };
         if (res.ok) { await out.opened(); return; }
         if (res.error !== 'expired_trigger_id') { await say(`창을 열지 못했어요 (${res.error}).`); return; }
         // 알아듣는 데 시간이 걸려 창을 열 시간이 지났으면: 버튼을 누르면 채운 그대로 열린다
@@ -280,13 +281,17 @@ async function finishByName(ctx: SlackCtx, slackUser: string, query: string): Pr
 // ── 봇 DM: 정해진 말만 알아듣고 답한다 ──────────────────────
 type SlackEvent = {
   type?: string; challenge?: string;
-  event?: { type?: string; channel_type?: string; channel?: string; user?: string; text?: string; bot_id?: string; subtype?: string };
+  event?: { type?: string; channel_type?: string; channel?: string; user?: string; text?: string; bot_id?: string; subtype?: string; ts?: string; thread_ts?: string };
 };
 
 export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   // 슬랙 앱에 주소를 처음 넣을 때 확인용
   if (body.type === 'url_verification') return { reply: { challenge: body.challenge } };
   const e = body.event;
+  // 채널·스레드에서 @Team Task 로 부르면: /task 와 똑같이 알아듣고 그 스레드에 답한다(스레드에서는 / 명령어를 못 써서)
+  if (body.type === 'event_callback' && e?.type === 'app_mention' && e.user && e.channel && !e.bot_id) {
+    return onMention({ channel: e.channel, user: e.user, text: (e.text ?? '').replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: e.thread_ts ?? e.ts ?? '' }, ctx);
+  }
   // 봇 DM에 사람이 쓴 글만(봇이 보낸 글·수정·삭제 알림은 무시)
   if (body.type !== 'event_callback' || e?.type !== 'message' || e.channel_type !== 'im' || e.bot_id || e.subtype || !e.user || !e.channel) return { reply: null };
   const channel = e.channel, slackUser = e.user, text = (e.text ?? '').trim();
@@ -318,6 +323,19 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
       } catch (err) { await post({ text: errText(err) }); }
     },
   };
+}
+
+function onMention(m: { channel: string; user: string; text: string; thread: string }, ctx: SlackCtx): Handled {
+  const cmd = parseCommand(m.text);
+  const form = new URLSearchParams({ user_id: m.user, channel_id: m.channel, text: m.text });
+  ctx.out = {
+    start: async () => {},
+    send: async (msg) => { await ctx.slack.call('chat.postMessage', { channel: m.channel, thread_ts: m.thread, ...msg }); },
+    opened: async () => {},
+  };
+  if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT.replace(/`\/task /g, '`@Team Task ') }); } };
+  const h = commandInner(form, cmd, ctx);
+  return { reply: null, later: h.later ?? (async () => { await ctx.out!.send({ text: (h.reply as { text?: string } | null)?.text ?? HELP_TEXT }); }) };
 }
 
 // ── 등록 창 제출 · 버튼 ───────────────────────────────────
@@ -571,6 +589,7 @@ async function openDelete(ctx: SlackCtx, slackUser: string, query: string, chann
     const items = await deletableTasks(ctx.db, query);
     if (!items.length) { await say(query ? `'${query}' 이(가) 들어간 업무가 없어요.` : '지울 업무가 없어요.'); return; }
     const view = items.length === 1 && query ? buildDeleteConfirm(items[0], channel) : buildPickModal(items, { channel, mode: 'delete' });
+    if (!trigger) { await say('지우는 창은 채널 입력창의 `/task` 로만 열 수 있어요. 채널에서 다시 써 주세요.'); return; }
     const res = await ctx.slack.call('views.open', { trigger_id: trigger, view });
     if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
     else await ctx.out?.opened();
