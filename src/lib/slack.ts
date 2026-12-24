@@ -31,7 +31,7 @@ export type SlackCommand =
   | { kind: 'person'; name: string }
   | { kind: 'undo'; query: string }
   | { kind: 'doing'; query: string }
-  | { kind: 'lecture'; offset: number }
+  | { kind: 'lecture'; offset: number; mine: boolean; who?: string }
   | { kind: 'onsite'; text: string }
   | { kind: 'create'; title: string };
 
@@ -75,9 +75,18 @@ export function parseCommand(text: string): SlackCommand {
     .trim();
   const ask = (...words: RegExp[]) => words.some((w) => w.test(rest)) && !rest.replace(new RegExp(words.map((w) => w.source).join('|'), 'g'), '').trim();
   // 현장 강의: "이번 주 강의", "다음 주 현장 강의"
-  if (/강의|수업/.test(t) && !t
-    .replace(/다음\s*주|담주|차주|지난\s*주|저번\s*주|이번\s*주|금주/g, '')
-    .replace(/현장|강의|수업|일정|시간표|출근|좀|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|뭐\s*(?:있어|야)?|[?？!.~]/g, '').trim()) return { kind: 'lecture', offset: weekOffset };
+  // 출근 = 현장 강의 출근. "이번 주 출근", "내 출근 언제야", "다음 주 민지 출근", "강의 일정"
+  if (/강의|수업|출근|현장/.test(t)) {
+    const left = t
+      .replace(/다음\s*주|담주|차주|지난\s*주|저번\s*주|이번\s*주|금주/g, ' ')
+      .replace(/현장|강의|수업|일정|시간표|출근|근무|스케줄|좀|언제(?:야|예요|지|더라)?|며칠|무슨\s*요일|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|뭐\s*(?:있어|야)?|있어|해|하는\s*날|날|[?？!.~]/g, ' ')
+      .replace(/(?:^|\s)(?:내|나|제|저|나의)(?=\s|$|는|가|의)/g, ' ')
+      .replace(/\s+(?:은|는|이|가|의|님)(?=\s|$)/g, ' ')
+      .trim();
+    if (!left) return { kind: 'lecture', offset: weekOffset, mine };
+    const name = left.match(/^([가-힣A-Za-z]{2,10}?)\s*(?:님|씨)?\s*(?:의|은|는|이|가)?$/);
+    if (name) return { kind: 'lecture', offset: weekOffset, mine: false, who: name[1] };
+  }
   // 밀린 업무: "지난 업무", "밀린 거", "마감 지난 거", "놓친 일"
   if (ask(/지난/, /밀린/, /놓친/, /못\s*한/, /미룬/, /마감\s*지난/, /기한\s*지난/) && !/주/.test(t)) return { kind: 'overdue', mine };
   // 마감 임박: "마감", "곧 마감", "마감 임박", "이번 주 마감"
@@ -152,7 +161,7 @@ export const HELP_TEXT = [
   '• `/task 이번 주` · `/task 다음 주` · `/task 금요일` · `/task 12/26` : 그때 팀 할 일 (앞에 *내* 를 붙이면 내 것만)',
   '• `/task 민지 할 일` : 그 사람이 아직 안 끝낸 업무',
   '• `/task 밀린 업무` · `/task 마감 임박` : 날짜 지난 업무 / 7일 안에 마감인 기간 업무',
-  '• `/task 이번 주 강의` : 현장 강의 일정',
+  '• `/task 이번 주 출근` · `/task 내 출근` · `/task 다음 주 민지 출근` : 현장 강의 출근 일정',
   '• `/task 수요일 강남 민지 대신 승하` · `/task 이번 주 출근 나 빼 줘` · `/task 목요일 대치 나 추가` : 현장 출근 바꾸기(한 번 확인하고 바꿔요)',
   '• `/task 완료 검수` : 이름에 \'검수\'가 들어간 남은 업무를 완료로 (`/task 검수 취소` 되돌리기, `/task 검수 시작` 진행 중)',
   '• `/task 수정` : 업무 고치기 (`/task 수정 단어` 로 찾기)',

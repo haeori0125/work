@@ -348,6 +348,10 @@ describe('slack /task', () => {
       return JSON.stringify(responses.at(-1)!.body);
     };
     const staff = async () => (await getOnsiteDays(db, '2026-12-24', '2026-12-24'))[0].lectures[0].staff.map((p) => p.name);
+    // 출근 = 현장 강의 출근
+    expect((await plan('내 출근 언제야', 'UMEM')).text).toContain('민지 님 출근');
+    expect(JSON.stringify(await plan('이번 주 출근', 'UMEM'))).toContain('강남점');
+    expect(JSON.stringify(await plan('김승하 출근', 'UMEM'))).toContain('출근하는 현장 강의가 없어요');
     // 관리자: 목요일 강남 민지 대신 승하
     const swap = await plan('목요일 강남 민지 대신 승하', 'UADMIN');
     expect(JSON.stringify(swap)).toContain('이렇게 바꿀까요');

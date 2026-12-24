@@ -102,8 +102,18 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
     case 'undo':
     case 'doing':
       return changeStatus(ctx, user!, cmd.kind, cmd.query, kind);
-    case 'lecture':
-      return lectureList(ctx, cmd.offset);
+    case 'lecture': {
+      let personId: number | null = null, personName = '';
+      if (cmd.who) {
+        const p = findMember(await listActiveMembers(ctx.db), cmd.who);
+        if (!p) return null;
+        personId = p.id; personName = p.name;
+      } else if (cmd.mine) {
+        if (!user) return { text: NOT_LINKED_TEXT };
+        personId = user.id; personName = user.name;
+      }
+      return lectureList(ctx, cmd.offset, personId, personName);
+    }
     case 'onsite':
       return planOnsite(ctx, user!, cmd.text);
     default:
@@ -161,17 +171,20 @@ async function changeStatus(ctx: SlackCtx, user: User, mode: 'undo' | 'doing', q
 const lectureLine = (l: { title: string; slot: 'pm' | 'eve'; staff: { name: string; added: boolean }[]; off: { name: string }[] }) =>
   `• ${SLOT_INFO[l.slot].label} *${l.title}* · ${l.staff.length ? l.staff.map((p) => `${p.name}${p.added ? '(추가)' : ''}`).join(', ') : '출근 없음'}${l.off.length ? ` _(빠짐: ${l.off.map((p) => p.name).join(', ')})_` : ''}`;
 
-async function lectureList(ctx: SlackCtx, offset: number): Promise<Msg> {
+async function lectureList(ctx: SlackCtx, offset: number, personId: number | null = null, personName = ''): Promise<Msg> {
   const monday = addDays(weekStartOf(kstDate(ctx.now)), offset * 7);
-  const days = (await getOnsiteDays(ctx.db, monday, addDays(monday, 6))).filter((d) => d.lectures.length);
-  const name = offset === 1 ? '다음 주' : offset === -1 ? '지난주' : '이번 주';
+  const days = (await getOnsiteDays(ctx.db, monday, addDays(monday, 6)))
+    .map((d) => ({ ...d, lectures: personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures }))
+    .filter((d) => d.lectures.length);
+  const week = offset === 1 ? '다음 주' : offset === -1 ? '지난주' : '이번 주';
+  const name = personId ? `${week} ${personName} 님 출근` : `${week} 현장 강의 출근`;
   const body = days.length
     ? days.map((d) => `*${formatDateLabel(d.date)}*\n${d.lectures.map(lectureLine).join('\n')}`).join('\n\n')
-    : '현장 강의가 없어요.';
+    : personId ? '출근하는 현장 강의가 없어요.' : '현장 강의가 없어요.';
   return {
-    text: `🏫 ${name} 현장 강의`,
+    text: `🏫 ${name}`,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `🏫 *${name} 현장 강의* · ${formatDateLabel(monday)} ~ ${formatDateLabel(addDays(monday, 6))}` } },
+      { type: 'section', text: { type: 'mrkdwn', text: `🏫 *${name}* · ${formatDateLabel(monday)} ~ ${formatDateLabel(addDays(monday, 6))}` } },
       { type: 'section', text: { type: 'mrkdwn', text: body.slice(0, 2900) } },
       { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `/task 수요일 강남 민지 대신 승하` · `/task 이번 주 출근 나 빼 줘` 처럼 써 주세요.' }] },
     ],
