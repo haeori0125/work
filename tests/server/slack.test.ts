@@ -96,7 +96,13 @@ describe('slack /task', () => {
     expect(await db.select().from(tasks)).toEqual([]);
     const [r] = await listPendingRequests(db);
     expect([r.title, r.spec?.dueDate, r.requesterName]).toEqual(['자료 정리', '2026-12-25', '민지']);
-    expect(calls[0].method).toBe('chat.postEphemeral');
+    // 채널 모두에게: 누가 어떤 업무를 승인 요청했는지
+    expect(calls[0].method).toBe('chat.postMessage');
+    expect(calls[0].body.channel).toBe('C1');
+    const shown = JSON.stringify(calls[0].body);
+    expect(shown).toContain('관리자 승인 요청');
+    expect(shown).toContain('자료 정리');
+    expect(shown).toContain('12/21(월) ~ 12/25(금)');
   });
 
   it('done and undo buttons check the task and redraw the message; app changes update slack too', async () => {
@@ -452,6 +458,8 @@ describe('slack /task', () => {
     const valueOf = (m: { blocks?: { elements?: { action_id: string; value: string }[] }[] }, a: string) => m.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === a)!.value;
     const press = (a: string, value: string, user = 'UADMIN') => run(onInteraction({ type: 'block_actions', user: { id: user }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: a, value }] } as never, ctx));
     const def = async () => (await listTaskDefinitions(db)).find((d) => d.id === id)!;
+    await db.update(tasks).set({ slackChannel: 'C1', slackTs: '111.222' }).where(eq(tasks.id, id)); // 슬랙에서 만든 업무처럼
+    const threadReplies = () => calls.filter((c) => c.method === 'chat.postMessage' && c.body.thread_ts === '111.222').map((c) => String(c.body.text));
     const info = JSON.stringify(await say('검수 누가 해?'));
     expect(info).toContain('모의고사 검수');
     expect(info).toContain('민지');
@@ -460,11 +468,15 @@ describe('slack /task', () => {
     expect(JSON.stringify(mv)).toContain('12/25(금)');
     await press('move_apply', valueOf(mv, 'move_apply'));
     expect((await def()).startDate).toBe('2026-12-25');
+    // 메시지 스레드에 바뀐 점을 달고, 담당자를 부른다
+    expect(threadReplies().at(-1)).toContain('날짜: 12/24(목) → *12/25(금)*');
+    expect(threadReplies().at(-1)).toContain('<@UMEM>');
     // 넘기기: 민지 → 운영자
     const ho = await say('검수 운영자한테 넘겨줘');
     expect(JSON.stringify(ho)).toContain('민지 → 운영자');
     await press('assign_apply', valueOf(ho, 'assign_apply'));
     expect((await def()).assigneeIds).toEqual([admin]);
+    expect(threadReplies().at(-1)).toContain('담당: 민지 → *운영자*');
     // 없는 업무 이름이면 묻기 답에서 못 찾았다고
     expect(JSON.stringify(await say('회계 누가 해?'))).toContain('못 찾았어요');
   });

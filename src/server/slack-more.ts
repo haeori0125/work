@@ -1,3 +1,4 @@
+import type { TaskDefinition } from '@/lib/tasks';
 // 슬랙 /task: 목록 질문(이번 주·요일·사람·밀린 업무·마감·강의)과 상태 바꾸기, 현장 출근 바꾸기
 import { and, inArray, isNotNull } from 'drizzle-orm';
 import { users } from '@/db/schema';
@@ -498,7 +499,7 @@ export async function planAssign(ctx: SlackCtx, user: User, text: string): Promi
 }
 
 /** [바꾸기]: 관리자는 바로 고치고, 멤버는 업무 수정 요청으로 */
-export async function applyAssign(ctx: SlackCtx, slackUser: string, value: string, after: (taskId: number, before: Set<number>, actor: number) => Promise<void>): Promise<Msg> {
+export async function applyAssign(ctx: SlackCtx, slackUser: string, value: string, after: (taskId: number, before: Set<number>, actor: number, def: TaskDefinition) => Promise<void>): Promise<Msg> {
   const user = await findUserBySlack(ctx.db, slackUser) as User | null;
   if (!user) return { text: NOT_LINKED_TEXT };
   const ops = JSON.parse(value) as AssignOp[];
@@ -526,7 +527,7 @@ export async function applyAssign(ctx: SlackCtx, slackUser: string, value: strin
       } else {
         const before = new Set([...d.assigneeIds, ...(d.parts ?? []).flatMap((p) => (p.assigneeId ? [p.assigneeId] : []))]);
         await updateTask(ctx.db, t, input);
-        await after(t, before, user.id);
+        await after(t, before, user.id, d);
         lines.push(`✅ *${d.title}*: ${what}`);
       }
     } catch (e) { lines.push(`⚠️ *${d.title}*: ${e instanceof Error ? e.message : '못 바꿨어요'}`); }
@@ -629,7 +630,7 @@ export async function planMove(ctx: SlackCtx, user: User, query: string, when: s
     'move_apply', JSON.stringify({ t: def.id, d: target }), user.role === 'admin');
 }
 
-export async function applyMove(ctx: SlackCtx, slackUser: string, value: string, after: (taskId: number) => Promise<void>): Promise<Msg> {
+export async function applyMove(ctx: SlackCtx, slackUser: string, value: string, after: (taskId: number, def: TaskDefinition, actor: number) => Promise<void>): Promise<Msg> {
   const user = await findUserBySlack(ctx.db, slackUser) as User | null;
   if (!user) return { text: NOT_LINKED_TEXT };
   const { t, d } = JSON.parse(value) as { t: number; d: string };
@@ -646,7 +647,7 @@ export async function applyMove(ctx: SlackCtx, slackUser: string, value: string,
       return { text: `📝 *${def.title}* 을(를) ${formatDateLabel(d)}(으)로 옮기는 요청을 보냈어요 · <@${slackUser}>` };
     }
     await updateTask(ctx.db, t, input);
-    await after(t);
+    await after(t, def, user.id);
     return { text: `✅ *${def.title}* 을(를) *${formatDateLabel(d)}* (으)로 옮겼어요 · <@${slackUser}>` };
   } catch (e) { return { text: `⚠️ ${e instanceof Error ? e.message : '못 옮겼어요'}` }; }
 }

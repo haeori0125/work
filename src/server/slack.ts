@@ -1,3 +1,4 @@
+import type { TaskDefinition } from '@/lib/tasks';
 // 슬랙에서 온 요청 처리: /taskbot 명령어, 등록 창 제출, 메시지의 완료 버튼.
 // 슬랙은 3초 안에 답을 받아야 해서, 바로 답할 것(reply)과 답한 뒤 할 일(later)을 나눠 돌려준다.
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
@@ -539,7 +540,7 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
       return {
         reply: null,
         later: async () => {
-          const msg = await applyMove(ctx, p.user.id, value, async (t) => { await syncSlackMessage(ctx, t); }).catch((e) => ({ text: errText(e) }));
+          const msg = await applyMove(ctx, p.user.id, value, async (t, def, actor) => { await syncSlackMessage(ctx, t); await announceChange(ctx, t, def, actor); }).catch((e) => ({ text: errText(e) }));
           if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
         },
       };
@@ -549,7 +550,7 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
       return {
         reply: null,
         later: async () => {
-          const msg = await applyAssign(ctx, p.user.id, value, async (t, before, actor) => { await notifyAssigned(ctx, t, before, actor); await syncSlackMessage(ctx, t); })
+          const msg = await applyAssign(ctx, p.user.id, value, async (t, before, actor, def) => { await notifyAssigned(ctx, t, before, actor); await syncSlackMessage(ctx, t); await announceChange(ctx, t, def, actor); })
             .catch((e) => ({ text: errText(e) }));
           if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
         },
@@ -582,6 +583,29 @@ async function tellUser(ctx: SlackCtx, channel: string, slackUser: string, text:
   if (!r.ok) await ctx.slack.call('chat.postMessage', { channel: slackUser, text });
 }
 
+/** 멤버가 보낸 승인 요청을 채널 모두에게 알리기(어떤 업무인지 같이). 채널에 못 올리면 본인에게만 */
+async function announceRequest(ctx: SlackCtx, channel: string, slackUser: string, input: Parameters<typeof createTask>[2], what: '등록' | '수정') {
+  const members = await listActiveMembers(ctx.db);
+  const nameOf = (id: number | null | undefined) => members.find((m) => m.id === id)?.name;
+  const who = input.assigneeIds.map(nameOf).filter(Boolean).join(', ');
+  const lines = [
+    `🗓️ ${whenLabel(input)}${input.repeat && input.repeat !== 'none' ? ' · 반복' : ''}`,
+    `👤 ${who || '담당 없음'}`,
+    ...(input.parts?.length ? [`🧩 파트 ${input.parts.length}개: ${input.parts.map((p) => `${plain(p.title)}${nameOf(p.assigneeId) ? `(${nameOf(p.assigneeId)})` : ''}`).join(', ')}`] : []),
+    ...(input.description?.trim() ? [`📝 ${plain(input.description.trim()).slice(0, 600)}`] : []),
+  ];
+  const text = `🙋 <@${slackUser}> 님이 업무 ${what} *관리자 승인 요청*을 보냈어요`;
+  const msg = {
+    text: `${text}: ${input.title}`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `${text}\n*${plain(input.title)}*\n${lines.join('\n')}`.slice(0, 2900) } },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `관리자가 승인하면 업무에 ${what === '등록' ? '추가' : '반영'}돼요 · <${ctx.siteUrl}/admin/tasks|요청 보기>` }] },
+    ],
+  };
+  const r = channel ? await ctx.slack.call('chat.postMessage', { channel, ...msg }) : { ok: false };
+  if (!r.ok) await tellUser(ctx, channel, slackUser, `📝 *${input.title}* ${what} 요청을 보냈어요. 관리자가 승인하면 ${what === '등록' ? '업무에 추가' : '반영'}돼요.`);
+}
+
 async function submitTask(slackUser: string, channel: string, input: Parameters<typeof createTask>[2], ctx: SlackCtx) {
   try {
     const user = await findUserBySlack(ctx.db, slackUser);
@@ -589,7 +613,7 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
     if (user.role !== 'admin') {
       // 멤버는 사이트와 같게 관리자 승인 요청으로
       await createRequest(ctx.db, user.id, input, ctx.now);
-      await tellUser(ctx, channel, slackUser, `📝 *${input.title}* 업무 요청을 보냈어요. 관리자가 승인하면 업무에 추가돼요.`);
+      await announceRequest(ctx, channel, slackUser, input, '등록');
       return;
     }
     const taskId = await createTask(ctx.db, user.id, input);
@@ -645,6 +669,49 @@ async function taskMessage(ctx: SlackCtx, taskId: number) {
 }
 
 /** Team Task에서 상태가 바뀌면 슬랙 메시지도 맞춘다(슬랙에서 만든 업무만) */
+/** 고치기 전 업무 모습(바뀐 점을 비교하려고) */
+export async function snapshotTask(db: Db, taskId: number): Promise<TaskDefinition | null> {
+  return (await listTaskDefinitions(db)).find((d) => d.id === taskId) ?? null;
+}
+
+const REPEAT_NAME: Record<string, string> = { none: '반복 없음', daily: '매일', weekly: '매주', biweekly: '격주', monthly: '매월' };
+
+/** 업무가 바뀌면: 슬랙에서 만든 업무의 메시지 스레드에 바뀐 점을 답글로 달고, 관련된 사람을 부른다 */
+export async function announceChange(ctx: SlackCtx, taskId: number, before: TaskDefinition | null, actorId: number): Promise<void> {
+  if (!before) return;
+  const [t] = await ctx.db.select({ ch: tasks.slackChannel, ts: tasks.slackTs }).from(tasks).where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)));
+  if (!t?.ch || !t.ts) return;
+  const after = await snapshotTask(ctx.db, taskId);
+  if (!after) return;
+  const members = await listActiveMembers(ctx.db);
+  const nameOf = (id: number | null | undefined) => (id ? members.find((m) => m.id === id)?.name ?? '?' : '없음');
+  const names = (ids: number[]) => (ids.length ? ids.map(nameOf).join(', ') : '없음');
+  const lines: string[] = [];
+  if (before.title !== after.title) lines.push(`이름: ${plain(before.title)} → *${plain(after.title)}*`);
+  const w0 = whenLabel(before), w1 = whenLabel(after);
+  if (w0 !== w1) lines.push(`${after.kind === 'weekly' ? '기간' : '날짜'}: ${w0} → *${w1}*`);
+  if ((before.repeat ?? 'none') !== (after.repeat ?? 'none')) lines.push(`반복: ${REPEAT_NAME[before.repeat ?? 'none'] ?? before.repeat} → *${REPEAT_NAME[after.repeat ?? 'none'] ?? after.repeat}*`);
+  const a0 = [...before.assigneeIds].sort().join(), a1 = [...after.assigneeIds].sort().join();
+  if (a0 !== a1) lines.push(`담당: ${names(before.assigneeIds)} → *${names(after.assigneeIds)}*`);
+  const p0 = (before.parts ?? []).map((p) => `${p.title}|${p.assigneeId ?? ''}`).join(';');
+  const p1 = (after.parts ?? []).map((p) => `${p.title}|${p.assigneeId ?? ''}`).join(';');
+  if (p0 !== p1) {
+    const show = (ps: TaskDefinition['parts']) => (ps?.length ? ps.map((p) => `${plain(p.title)}(${nameOf(p.assigneeId)})`).join(', ') : '없음');
+    lines.push(`파트: ${show(before.parts)} → *${show(after.parts)}*`);
+  }
+  if ((before.description ?? '').trim() !== (after.description ?? '').trim()) lines.push('설명을 고쳤어요');
+  if (!lines.length) return;
+  // 부를 사람: 고치기 전·후 담당자와 파트 담당자(고친 사람은 빼고, 슬랙을 연결한 사람만)
+  const ids = new Set<number>([...before.assigneeIds, ...after.assigneeIds, ...[...(before.parts ?? []), ...(after.parts ?? [])].flatMap((p) => (p.assigneeId ? [p.assigneeId] : []))]);
+  ids.delete(actorId);
+  const rows = await ctx.db.select({ id: users.id, slack: users.slackUserId }).from(users).where(inArray(users.id, [...ids, actorId]));
+  const slackOf = new Map(rows.filter((r) => r.slack).map((r) => [r.id, r.slack!]));
+  const actor = slackOf.get(actorId) ? `<@${slackOf.get(actorId)}>` : nameOf(actorId);
+  const tag = [...ids].map((id) => slackOf.get(id)).filter(Boolean).map((s) => `<@${s}>`).join(' ');
+  const text = `✏️ ${actor} 님이 업무를 바꿨어요\n${lines.map((l) => `• ${l}`).join('\n')}${tag ? `\n${tag}` : ''}`;
+  await ctx.slack.call('chat.postMessage', { channel: t.ch, thread_ts: t.ts, text: text.slice(0, 3500) });
+}
+
 export async function syncSlackMessage(ctx: SlackCtx, taskId: number): Promise<void> {
   const [t] = await ctx.db.select({ ch: tasks.slackChannel, ts: tasks.slackTs }).from(tasks).where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)));
   if (!t?.ch || !t.ts) return;
@@ -767,14 +834,16 @@ async function submitEdit(slackUser: string, meta: ModalMeta, input: Parameters<
     const taskId = meta.taskId!;
     if (user.role !== 'admin') {
       await createRequest(ctx.db, user.id, input, ctx.now, taskId);
-      await tellUser(ctx, channel, slackUser, `📝 *${input.title}* 수정 요청을 보냈어요. 관리자가 승인하면 반영돼요.`);
+      await announceRequest(ctx, channel, slackUser, input, '수정');
       return;
     }
     const before = await assigneeIdsOf(ctx.db, taskId);
+    const snap = await snapshotTask(ctx.db, taskId);
     await updateTask(ctx.db, taskId, input);
     await tellUser(ctx, channel, slackUser, `✏️ *${input.title}* 업무를 고쳤어요.`);
     await notifyAssigned(ctx, taskId, before, user.id);
     await syncSlackMessage(ctx, taskId);
+    await announceChange(ctx, taskId, snap, user.id);
   } catch (e) { await tellUser(ctx, channel, slackUser, errText(e)); }
 }
 

@@ -4,7 +4,8 @@ import { after } from 'next/server';
 import { getDb } from '@/db';
 import { geminiFromEnv } from '@/lib/gemini';
 import { verifySlackSignature } from '@/lib/slack';
-import { notifyAssigned, siteUrlOf, slackFromEnv, syncSlackMessage, type Handled, type SlackCtx } from './slack';
+import { announceChange, notifyAssigned, siteUrlOf, slackFromEnv, syncSlackMessage, type Handled, type SlackCtx } from './slack';
+import type { TaskDefinition } from '@/lib/tasks';
 
 export async function handleSlack(req: Request, run: (body: string, ctx: SlackCtx) => Handled): Promise<Response> {
   const body = await req.text();
@@ -45,7 +46,7 @@ export function syncSlackLater(taskId: number | (() => Promise<number | null>)):
 }
 
 /** 사이트에서 업무를 저장한 뒤: 새로 담당이 된 사람에게 DM, 슬랙에서 만든 업무면 채널 메시지도 맞추기 */
-export function notifyAssignedLater(taskId: number, before: Set<number>, actorId: number): void {
+export function notifyAssignedLater(taskId: number, before: Set<number>, actorId: number, snap: TaskDefinition | null = null): void {
   if (!process.env.SLACK_BOT_TOKEN) return;
   after(async () => {
     try {
@@ -56,6 +57,7 @@ export function notifyAssignedLater(taskId: number, before: Set<number>, actorId
       const ctx = { db: await getDb(), slack, now: new Date(), siteUrl };
       await notifyAssigned(ctx, taskId, before, actorId);
       await syncSlackMessage(ctx, taskId);
+      await announceChange(ctx, taskId, snap, actorId);
     } catch (e) { console.error('[slack notify]', e); }
   });
 }
