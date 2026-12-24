@@ -14,9 +14,16 @@ type Call = { method: string; body: Record<string, unknown> };
 let db: Db; let admin: number; let member: number;
 let calls: Call[]; let responses: { url: string; body: Record<string, unknown> }[];
 let ctx: SlackCtx;
+// 기본은 '/task 질문 글을 채널에 못 올리는 곳'(나에게만 답) — 스레드 답은 따로 확인
+let threads = false;
+const isQuestion = (method: string, body: Record<string, unknown>) => method === 'chat.postMessage' && !body.thread_ts && String(body.text).startsWith('/task ');
 
 const fake = (overrides: Record<string, Record<string, unknown>> = {}): SlackClient => ({
-  call: async (method, body) => { calls.push({ method, body }); return { ok: true, channel: body.channel, ts: '111.222', ...(overrides[method] ?? {}) } as never; },
+  call: async (method, body) => {
+    if (!threads && isQuestion(method, body)) return { ok: false, error: 'not_in_channel' } as never;
+    calls.push({ method, body });
+    return { ok: true, channel: body.channel, ts: '111.222', ...(overrides[method] ?? {}) } as never;
+  },
   respond: async (url, body) => { responses.push({ url, body }); },
 });
 const run = async (h: { reply: unknown; later?: () => Promise<void> }) => { await h.later?.(); return h.reply; };
@@ -30,7 +37,7 @@ beforeEach(async () => {
   db = await createTestDb();
   admin = await makeUser(db, '운영자', { role: 'admin' });
   member = await makeUser(db, '민지');
-  calls = []; responses = [];
+  calls = []; responses = []; threads = false;
   ctx = { db, slack: fake(), now: at('2026-12-23T01:00:00Z'), siteUrl: 'https://team.example' };
   // 두 사람 다 슬랙 연결
   for (const [id, su] of [[admin, 'UADMIN'], [member, 'UMEM']] as const) {
@@ -279,17 +286,38 @@ describe('slack /task', () => {
 
   it('/task 삭제: shows checking at once, admin confirms and the task is gone; members cannot', async () => {
     const id = await createTask(db, admin, { title: '지울 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
-    const h = onCommand(cmd({ user_id: 'UMEM', text: '검수 삭제해 줘' }), ctx);
-    expect(h.reply).toMatchObject({ response_type: 'ephemeral', text: '⏳ 확인하는 중이에요…' });
-    await run(h);
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '검수 삭제해 줘' }), ctx));
     expect(responses.at(-1)!.body).toMatchObject({ replace_original: true });
     expect(responses.at(-1)!.body.text).toContain('관리자만');
     calls = []; responses = [];
     await run(onCommand(cmd({ text: '삭제 지울' }), ctx));
     const view = calls[0].body.view as { callback_id: string; private_metadata: string };
     expect(view.callback_id).toBe('task_delete');
-    expect(responses.at(-1)!.body).toEqual({ delete_original: true }); // 창이 열리면 확인 중 표시는 지운다
     await run(onInteraction({ type: 'view_submission', user: { id: 'UADMIN' }, view: { callback_id: 'task_delete', private_metadata: view.private_metadata, state: { values: {} } } } as never, ctx));
     expect(await getOneOffOccurrence(db, id)).toBeNull();
+  });
+
+  it('posts the question in the channel for everyone and answers in its thread; link codes stay private', async () => {
+    threads = true;
+    await createTask(db, admin, { title: '오늘 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    const h = onCommand(cmd({ user_id: 'UMEM', text: '내 업무' }), ctx);
+    expect(h.reply).toBeNull(); // '나에게만 보이는' 답은 없다
+    await run(h);
+    expect(calls.map((c) => c.method)).toEqual(['chat.postMessage', 'chat.postMessage', 'chat.update']);
+    expect(JSON.stringify(calls[0].body)).toContain('확인하는 중');
+    expect(calls[1].body).toMatchObject({ channel: 'C1', thread_ts: '111.222' });
+    expect(JSON.stringify(calls[1].body)).toContain('오늘 검수');
+    expect(JSON.stringify(calls[2].body)).not.toContain('확인하는 중');
+    expect(responses).toEqual([]);
+    // 등록 창이 열리면 질문 글은 지운다
+    calls = [];
+    await run(onCommand(cmd({ text: '모의고사 검수' }), ctx));
+    expect(calls.map((c) => c.method)).toEqual(['chat.postMessage', 'views.open', 'chat.delete']);
+    // 연결 코드는 채널에 안 올린다
+    calls = [];
+    const link = onCommand(cmd({ user_id: 'UNEW', text: '연결 123456' }), ctx);
+    expect(link.reply).toMatchObject({ response_type: 'ephemeral' });
+    await run(link);
+    expect(calls).toEqual([]);
   });
 });

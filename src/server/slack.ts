@@ -23,7 +23,9 @@ export type SlackClient = {
   /** 명령어·버튼이 준 response_url로 답장 */
   respond: (url: string, body: Json) => Promise<void>;
 };
-export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string; interpret?: Interpreter | null; responseUrl?: string };
+/** /task 답을 어디로 보낼지: 채널에 질문을 올리고 그 스레드에 답(모두에게 보임), 안 되면 나에게만 */
+export type Out = { start(): Promise<void>; send(msg: Record<string, unknown>): Promise<void>; opened(): Promise<void> };
+export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string; interpret?: Interpreter | null; responseUrl?: string; out?: Out };
 export type Handled = { reply: Json | null; later?: () => Promise<void> };
 
 const ephemeral = (text: string) => ({ response_type: 'ephemeral', text });
@@ -39,23 +41,69 @@ function errText(e: unknown): string {
 export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
   ctx.responseUrl = form.get('response_url') ?? '';
   const cmd = parseCommand(form.get('text') ?? '');
+  // 연결 코드는 남이 보면 안 되니 나에게만. 나머지는 채널에 질문을 올리고 스레드에 답한다
+  const secret = cmd.kind === 'link' || cmd.kind === 'unlink';
+  ctx.out = secret ? privateOut(ctx) : threadOut(ctx, form, cmd.kind === 'create' && !!ctx.interpret);
   const handled = commandInner(form, cmd, ctx);
-  // 답을 찾는 동안 바로 '확인 중' 표시(답이 오면 그 자리를 바꾸고, 창이 열리면 지운다)
-  if (handled.later && !handled.reply) {
-    handled.reply = ephemeral(cmd.kind === 'create' && ctx.interpret ? '🤖 알아듣는 중이에요…' : '⏳ 확인하는 중이에요…');
+  if (handled.later) {
+    const inner = handled.later;
+    handled.later = async () => { await ctx.out!.start(); await inner(); };
+    if (secret && !handled.reply) handled.reply = ephemeral('⏳ 확인하는 중이에요…');
   }
   return handled;
 }
 
-/** 확인 중 표시 지우기(창을 열었을 때) */
-async function clearLoading(ctx: SlackCtx) {
-  if (ctx.responseUrl) await ctx.slack.respond(ctx.responseUrl, { delete_original: true });
+const plain = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function privateOut(ctx: SlackCtx): Out {
+  const url = ctx.responseUrl ?? '';
+  return {
+    start: async () => {},
+    send: async (msg) => { await ctx.slack.respond(url, { replace_original: true, response_type: 'ephemeral', ...msg }); },
+    opened: async () => { await ctx.slack.respond(url, { delete_original: true }); },
+  };
+}
+
+/** 질문을 채널에 바로 올리고('확인 중'), 답은 그 스레드에. 창을 열면 질문 글은 지운다 */
+function threadOut(ctx: SlackCtx, form: URLSearchParams, thinking: boolean): Out {
+  const channel = form.get('channel_id') ?? '', user = form.get('user_id') ?? '';
+  const text = (form.get('text') ?? '').trim();
+  const fallback = privateOut(ctx);
+  let ts: string | null = null, answered = false;
+  const question = (loading: boolean) => ({
+    text: `/task ${text}`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `💬 <@${user}>  \`/task ${plain(text).slice(0, 2800)}\`` } },
+      ...(loading ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: thinking ? '🤖 알아듣는 중이에요…' : '⏳ 확인하는 중이에요…' }] }] : []),
+    ],
+  });
+  return {
+    async start() {
+      // 봇이 못 들어가는 곳(비공개 채널, 사람끼리 DM)이면 나에게만 보이는 답으로
+      const r = await ctx.slack.call('chat.postMessage', { channel, ...question(true) });
+      ts = r.ok && typeof r.ts === 'string' ? r.ts : null;
+    },
+    async send(msg) {
+      if (ts) {
+        const r = await ctx.slack.call('chat.postMessage', { channel, thread_ts: ts, ...msg });
+        if (r.ok) {
+          if (!answered) { answered = true; await ctx.slack.call('chat.update', { channel, ts, ...question(false) }); }
+          return;
+        }
+      }
+      await fallback.send(msg);
+    },
+    async opened() {
+      if (!ts) return;
+      if (!answered) await ctx.slack.call('chat.delete', { channel, ts });
+    },
+  };
 }
 
 function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand>, ctx: SlackCtx): Handled {
   const slackUser = form.get('user_id') ?? '';
-  const responseUrl = ctx.responseUrl ?? '';
-  const say = (text: string) => ctx.slack.respond(responseUrl, { replace_original: true, ...ephemeral(text) });
+  const out = ctx.out!;
+  const say = (text: string) => out.send({ text });
   if (cmd.kind === 'help') return { reply: ephemeral(HELP_TEXT) };
   if (cmd.kind === 'link') {
     return {
@@ -78,7 +126,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
     return {
       reply: null,
       later: async () => {
-        try { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, cmd.query)) }); }
+        try { await out.send({ ...(await finishByName(ctx, slackUser, cmd.query)) }); }
         catch (e) { await say(errText(e)); }
       },
     };
@@ -92,7 +140,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
           const user = await findUserBySlack(ctx.db, slackUser);
           if (cmd.kind === 'mine' && !user) { await say(NOT_LINKED); return; }
           const msg = cmd.kind === 'mine' ? (await digestMessage(ctx, user!.id)).msg : (await morningMessage(ctx, addDays(kstDate(ctx.now), cmd.days))).msg;
-          await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...msg });
+          await out.send({ ...msg });
         } catch (e) { await say(errText(e)); }
       },
     };
@@ -116,7 +164,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
             : buildPickModal(items, { channel });
           if (!view) { await say('업무를 찾을 수 없어요.'); return; }
           const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
-          if (res.ok) await clearLoading(ctx);
+          if (res.ok) await out.opened();
           else await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
         } catch (e) { await say(errText(e)); }
       },
@@ -133,20 +181,18 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
         const today = kstDate(ctx.now);
         const meta: ModalMeta = { channel: form.get('channel_id') ?? '', asRequest: user.role !== 'admin' };
         let initial: ModalInitial | undefined;
-        let warned = false;
         // 자유로운 말이면 Gemini로 알아듣기. 막히면 알리고 정해진 말(쓴 글자 그대로 제목)로 넘어간다
         if (ctx.interpret && cmd.title) {
           const r = await ctx.interpret(cmd.title, { today, members: members.map((m) => m.name) });
           if (!r.ok) {
-            warned = true; // 이 안내는 창이 열려도 남겨 둔다
             await say(r.reason === 'blocked'
               ? '⚠️ Gemini 무료 한도에 막혀서 정해진 말 방식으로 처리했어요. (`/task 도움말` 에 쓸 수 있는 말이 있어요)'
               : '⚠️ Gemini가 응답하지 않아서 정해진 말 방식으로 처리했어요.');
           } else {
             const ai = r.value;
-            if (ai.intent === 'mine') { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await digestMessage(ctx, user.id)).msg }); return; }
-            if (ai.intent === 'team') { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await morningMessage(ctx, addDays(today, ai.days ?? 0))).msg }); return; }
-            if (ai.intent === 'done' && ai.query) { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, ai.query)) }); return; }
+            if (ai.intent === 'mine') { await out.send({ ...(await digestMessage(ctx, user.id)).msg }); return; }
+            if (ai.intent === 'team') { await out.send({ ...(await morningMessage(ctx, addDays(today, ai.days ?? 0))).msg }); return; }
+            if (ai.intent === 'done' && ai.query) { await out.send({ ...(await finishByName(ctx, slackUser, ai.query)) }); return; }
             if (ai.intent === 'delete') { await openDelete(ctx, slackUser, ai.query ?? '', meta.channel, form.get('trigger_id'), say); return; }
             if (ai.intent === 'help') { await say(HELP_TEXT); return; }
             initial = initialFromAi(ai, cmd.title, today, members);
@@ -154,12 +200,12 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
         }
         const view = buildTaskModal({ title: initial?.title ?? cmd.title, today, members, me: user.id, meta, initial });
         const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
-        if (res.ok) { if (!warned) await clearLoading(ctx); return; }
+        if (res.ok) { await out.opened(); return; }
         if (res.error !== 'expired_trigger_id') { await say(`창을 열지 못했어요 (${res.error}).`); return; }
         // 알아듣는 데 시간이 걸려 창을 열 시간이 지났으면: 버튼을 누르면 채운 그대로 열린다
         const value = JSON.stringify({ meta, initial: initial ?? null, title: cmd.title });
-        await ctx.slack.respond(responseUrl, {
-          response_type: 'ephemeral', text: '등록 창 열기',
+        await out.send({
+          text: '등록 창 열기',
           blocks: [
             { type: 'section', text: { type: 'mrkdwn', text: initial ? `이렇게 알아들었어요: *${initial.title.replace(/[<>&]/g, '')}*${initial.assigneeIds.length ? ` · ${members.filter((m) => initial!.assigneeIds.includes(m.id)).map((m) => m.name).join(', ')}` : ''}` : '창을 여는 데 시간이 걸렸어요.' } },
             { type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: '등록 창 열기' }, action_id: 'open_create', value: value.slice(0, 2000) }] },
@@ -501,7 +547,7 @@ async function openDelete(ctx: SlackCtx, slackUser: string, query: string, chann
     const view = items.length === 1 && query ? buildDeleteConfirm(items[0], channel) : buildPickModal(items, { channel, mode: 'delete' });
     const res = await ctx.slack.call('views.open', { trigger_id: trigger, view });
     if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
-    else await clearLoading(ctx);
+    else await ctx.out?.opened();
   } catch (e) { await say(errText(e)); }
 }
 
