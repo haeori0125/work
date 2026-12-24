@@ -106,7 +106,9 @@ describe('linking', () => {
 
   it('reads list questions instead of opening the create form', () => {
     for (const t of ['지금 내가 남은 업무 뭐있어', '내 업무', '남은 거', '할 일 알려줘', '뭐 해야 돼?', 'list']) expect(parseCommand(t).kind, t).toBe('mine');
-    for (const t of ['오늘', '오늘 할 일', '팀 업무', '전체']) expect(parseCommand(t).kind, t).toBe('team');
+    for (const t of ['오늘', '오늘 할 일', '팀 업무', '전체']) expect(parseCommand(t), t).toEqual({ kind: 'team', days: 0 });
+    for (const t of ['내일할일', '내일 할 일 뭐 있어?', '내일 업무', '내일']) expect(parseCommand(t), t).toEqual({ kind: 'team', days: 1 });
+    expect(parseCommand('모레 일정')).toEqual({ kind: 'team', days: 2 });
     for (const t of ['모의고사 검수', '오늘 회의록 정리', '내지 디자인']) expect(parseCommand(t).kind, t).toBe('create');
   });
 });

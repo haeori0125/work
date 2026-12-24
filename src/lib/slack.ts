@@ -21,7 +21,7 @@ export type SlackCommand =
   | { kind: 'help' }
   | { kind: 'edit'; query: string }
   | { kind: 'mine' }
-  | { kind: 'team' }
+  | { kind: 'team'; days: number }
   | { kind: 'create'; title: string };
 
 export function parseCommand(text: string): SlackCommand {
@@ -34,7 +34,8 @@ export function parseCommand(text: string): SlackCommand {
   if (edit) return { kind: 'edit', query: (edit[1] ?? '').trim() };
   if (/^(?:도움말|help|\?)$/i.test(t)) return { kind: 'help' };
   // 목록 보기: "오늘", "팀", "전체" → 팀 전체 / "내 업무", "남은 거 뭐 있어?" 같은 질문 → 내 남은 업무
-  if (/^(?:오늘|팀|전체|today|team)(?:\s*(?:할\s*일|업무))?\s*[?？]?$/i.test(t)) return { kind: 'team' };
+  const day = t.match(/^(오늘|내일|모레|팀|전체|today|tomorrow|team)\s*(?:(?:팀|전체)\s*)?(?:할\s*일|업무|일정)?\s*(?:뭐\s*(?:있어|야)?|알려\s*줘|보여\s*줘)?\s*[?？]?$/i);
+  if (day) return { kind: 'team', days: /내일|tomorrow/i.test(day[1]) ? 1 : day[1] === '모레' ? 2 : 0 };
   if (/^(?:내\s*(?:업무|할\s*일)?|남은\s*(?:업무|일|거)?|목록|list|mine)$/i.test(t)
     || /(?:뭐|무엇|뭔|머)\s*(?:있|남|해)|남은|내\s*업무|내\s*할\s*일|할\s*일\s*(?:뭐|알려|보여)|알려\s*줘|보여\s*줘/.test(t)
     || /[?？]$/.test(t)) return { kind: 'mine' };
@@ -46,7 +47,7 @@ export const HELP_TEXT = [
   '• `/task 할 일` : 업무 등록 창을 열어요(담당자·날짜 고르기)',
   '• `/task 연결 123456` : Team Task 설정 → 슬랙 연결에서 받은 코드로 계정 연결',
   '• `/task 내 업무` : 내가 아직 안 끝낸 업무 (`/task 남은 거 뭐 있어?` 처럼 물어봐도 돼요)',
-  '• `/task 오늘` : 오늘 팀 전체 할 일',
+  '• `/task 오늘` · `/task 내일` : 그날 팀 전체 할 일',
   '• `/task 수정` : 업무 고치기 (`/task 수정 단어` 로 찾기)',
   '• `/task 해제` : 슬랙 연결 끊기',
   '관리자가 등록하면 바로 업무가 되고, 멤버가 등록하면 관리자 승인을 기다리는 요청이 돼요.',
@@ -263,7 +264,8 @@ export function buildAssignedDM(opts: {
  * 버튼 값은 `목록종류|업무|회차`: 누르면 그 회차만 바꾸고 목록을 지금 상태로 다시 그린다
  */
 export type ListItem = { taskId: number; key: string; title: string; who?: string[]; when?: string; due?: boolean; parts: number; done: boolean };
-export type ListKind = 'm' | 'd';
+/** 'd' 내 남은 업무, 'm' 오늘 팀(+지난 업무), 'm@날짜' 그날 팀 할 일 */
+export type ListKind = string;
 const MAX_BLOCKS = 50;
 
 function buildTaskList(opts: {
@@ -311,12 +313,12 @@ export function buildDigest(opts: { dateLabel: string; today: ListItem[]; past: 
 
 /** 아침 채널 공유: 오늘 팀 전체 할 일 + 지난 업무(아직 안 끝낸 것). 담당은 @멘션(연결 안 한 사람은 이름) */
 export function buildMorningPost(opts: {
-  dateLabel: string; items: ListItem[]; past?: ListItem[]; siteUrl: string; mentions: Record<string, string>;
+  dateLabel: string; items: ListItem[]; past?: ListItem[]; siteUrl: string; mentions: Record<string, string>; kind?: ListKind;
 }) {
   const past = opts.past ?? [];
   return buildTaskList({
-    kind: 'm', siteUrl: opts.siteUrl, mentions: opts.mentions,
-    head: `☀️ *${opts.dateLabel} 업무*${opts.items.length ? '' : ' · 오늘 할 일 없음'}`,
+    kind: opts.kind ?? 'm', siteUrl: opts.siteUrl, mentions: opts.mentions,
+    head: `☀️ *${opts.dateLabel} 업무*${opts.items.length || past.length ? '' : ' · 할 일 없음'}`,
     text: `☀️ 오늘 할 일 ${opts.items.length}개${past.length ? ` · 지난 업무 ${past.length}개` : ''} · ${opts.dateLabel}`,
     groups: [
       { label: `*오늘 할 일* ${opts.items.length}개`, items: opts.items },

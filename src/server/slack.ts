@@ -13,7 +13,7 @@ import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import {
   createTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
 } from '@/lib/tasks';
-import { formatDateLabel, formatKstTime, kstDate, weekStartOf } from '@/lib/time';
+import { addDays, formatDateLabel, formatKstTime, kstDate, weekStartOf } from '@/lib/time';
 
 type Json = Record<string, unknown>;
 export type SlackClient = {
@@ -66,7 +66,7 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
         try {
           const user = await findUserBySlack(ctx.db, slackUser);
           if (cmd.kind === 'mine' && !user) { await say(NOT_LINKED); return; }
-          const msg = cmd.kind === 'mine' ? (await digestMessage(ctx, user!.id)).msg : (await morningMessage(ctx)).msg;
+          const msg = cmd.kind === 'mine' ? (await digestMessage(ctx, user!.id)).msg : (await morningMessage(ctx, addDays(kstDate(ctx.now), cmd.days))).msg;
           await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...msg });
         } catch (e) { await say(errText(e)); }
       },
@@ -380,15 +380,17 @@ export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
 }
 
 /** 아침 채널 목록(지금 상태). 오늘 할 일도 지난 업무도 없으면 count 0 */
-async function morningMessage(ctx: SlackCtx) {
+async function morningMessage(ctx: SlackCtx, date?: string) {
   const today = kstDate(ctx.now);
-  const [items, past] = await Promise.all([getTodayOccurrences(ctx.db, today), getPastOccurrences(ctx.db, today)]);
+  const day = date ?? today;
+  // 오늘이면 지난 업무도, 다른 날이면 그날 할 일만
+  const [items, past] = await Promise.all([getTodayOccurrences(ctx.db, day), day === today ? getPastOccurrences(ctx.db, today) : Promise.resolve([])]);
   const ids = [...new Set([...items, ...past].flatMap((o) => o.assignees.map((a) => a.id)))];
   const rows = ids.length
     ? await ctx.db.select({ name: users.name, slack: users.slackUserId }).from(users).where(and(inArray(users.id, ids), isNotNull(users.slackUserId)))
     : [];
   const msg = buildMorningPost({
-    dateLabel: formatDateLabel(today), siteUrl: ctx.siteUrl,
+    dateLabel: formatDateLabel(day), siteUrl: ctx.siteUrl, kind: day === today ? 'm' : `m@${day}`,
     mentions: Object.fromEntries(rows.map((r) => [r.name, r.slack!])),
     items: items.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), due: !!o.dueHere })),
     past: past.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), when: whenOf(o) })),
@@ -414,7 +416,7 @@ async function toggleListItem(p: Payload, value: string, done: boolean, ctx: Sla
     if (!user) { await say(NOT_LINKED); return; }
     await setStatus(ctx.db, user.id, Number(id), key, done ? 'done' : 'todo', ctx.now);
     await syncSlackMessage(ctx, Number(id)); // 슬랙에서 만든 업무면 그 메시지도
-    const msg = kind === 'm' ? (await morningMessage(ctx)).msg : (await digestMessage(ctx, user.id)).msg;
+    const msg = kind.startsWith('m') ? (await morningMessage(ctx, kind.split('@')[1])).msg : (await digestMessage(ctx, user.id)).msg;
     if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
   } catch (e) { await say(errText(e)); }
 }
