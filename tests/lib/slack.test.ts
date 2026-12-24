@@ -112,5 +112,7 @@ describe('linking', () => {
     for (const t of ['모의고사 검수', '오늘 회의록 정리', '내지 디자인']) expect(parseCommand(t).kind, t).toBe('create');
     for (const t of ['검수 완료', '검수 끝났어', '검수를 완료했어요', '검수 다 했어', '완료 검수']) expect(parseCommand(t), t).toEqual({ kind: 'done', query: '검수' });
     expect(parseCommand('온라인 QnA 끝냈어!')).toEqual({ kind: 'done', query: '온라인 QnA' });
+    for (const t of ['삭제', '업무 삭제', '삭제 업무']) expect(parseCommand(t), t).toEqual({ kind: 'delete', query: '' });
+    for (const t of ['삭제 검수', '검수 삭제해 줘', '검수 지워 줘', '검수를 삭제']) expect(parseCommand(t), t).toEqual({ kind: 'delete', query: '검수' });
   });
 });

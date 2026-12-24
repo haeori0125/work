@@ -274,4 +274,20 @@ describe('slack /task', () => {
     expect(calls[0].method).toBe('views.open'); // 정해진 말 방식: 쓴 글자 그대로 제목
     ctx.interpret = undefined;
   });
+
+  it('/task 삭제: shows checking at once, admin confirms and the task is gone; members cannot', async () => {
+    const id = await createTask(db, admin, { title: '지울 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    const h = onCommand(cmd({ user_id: 'UMEM', text: '검수 삭제해 줘' }), ctx);
+    expect(h.reply).toMatchObject({ response_type: 'ephemeral', text: '⏳ 확인하는 중이에요…' });
+    await run(h);
+    expect(responses.at(-1)!.body).toMatchObject({ replace_original: true });
+    expect(responses.at(-1)!.body.text).toContain('관리자만');
+    calls = []; responses = [];
+    await run(onCommand(cmd({ text: '삭제 지울' }), ctx));
+    const view = calls[0].body.view as { callback_id: string; private_metadata: string };
+    expect(view.callback_id).toBe('task_delete');
+    expect(responses.at(-1)!.body).toEqual({ delete_original: true }); // 창이 열리면 확인 중 표시는 지운다
+    await run(onInteraction({ type: 'view_submission', user: { id: 'UADMIN' }, view: { callback_id: 'task_delete', private_metadata: view.private_metadata, state: { values: {} } } } as never, ctx));
+    expect(await getOneOffOccurrence(db, id)).toBeNull();
+  });
 });

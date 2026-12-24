@@ -22,6 +22,7 @@ export type SlackCommand =
   | { kind: 'edit'; query: string }
   | { kind: 'mine' }
   | { kind: 'done'; query: string }
+  | { kind: 'delete'; query: string }
   | { kind: 'team'; days: number }
   | { kind: 'create'; title: string };
 
@@ -34,6 +35,10 @@ export function parseCommand(text: string): SlackCommand {
   const edit = t.match(/^(?:수정|edit)(?:\s+(.*))?$/i);
   if (edit) return { kind: 'edit', query: (edit[1] ?? '').trim() };
   if (/^(?:도움말|help|\?)$/i.test(t)) return { kind: 'help' };
+  // 업무 지우기: "삭제", "삭제 검수", "검수 삭제해 줘", "검수 지워 줘" ("업무 삭제"처럼 이름 없이 쓰면 고르기)
+  const del = t.match(/^(?:삭제|지우기|delete)(?:\s+(.*))?$/i)
+    ?? t.match(/^(.+?)\s*(?:을|를)?\s*(?:삭제\s*(?:해\s*줘|해\s*주세요|할래|하기)?|지워\s*(?:줘|주세요)?)\s*[.!~]*$/i);
+  if (del) return { kind: 'delete', query: (del[1] ?? '').trim().replace(/^(?:업무|할\s*일|일)$/, '') };
   // 업무 끝내기: "완료 검수", "검수 완료", "검수 끝났어", "검수 다 했어"
   const done = t.match(/^(?:완료|끝|done)\s+(.+)$/i)
     ?? t.match(/^(.+?)\s*(?:을|를)?\s*(?:완료(?:했어(?:요)?|함|요)?|끝(?:났어|냈어|났어요|냈어요|남|냄)|다\s*했어(?:요)?|done)\s*[.!~]*$/i);
@@ -66,6 +71,7 @@ export const HELP_TEXT = [
   '• `/task 오늘` · `/task 내일` : 그날 팀 전체 할 일',
   '• `/task 완료 검수` : 이름에 \'검수\'가 들어간 남은 업무를 완료로',
   '• `/task 수정` : 업무 고치기 (`/task 수정 단어` 로 찾기)',
+  '• `/task 삭제` : 업무 지우기, 관리자만 (`/task 삭제 단어` 로 찾기)',
   '• `/task 해제` : 슬랙 연결 끊기',
   '관리자가 등록하면 바로 업무가 되고, 멤버가 등록하면 관리자 승인을 기다리는 요청이 돼요.',
 ].join('\n');
@@ -159,13 +165,16 @@ export function buildTaskModal(opts: {
 }
 
 /** `/task 수정`: 고칠 업무 고르기 창. 고르면 바로 수정 창으로 바뀐다 */
-export function buildPickModal(items: { id: number; label: string }[], meta: { channel: string }) {
+export function buildPickModal(items: { id: number; label: string }[], meta: { channel: string; mode?: 'edit' | 'delete' }) {
+  const del = meta.mode === 'delete';
   return {
     type: 'modal', callback_id: 'task_pick', private_metadata: JSON.stringify(meta),
-    title: { type: 'plain_text', text: '고칠 업무 고르기' },
+    title: { type: 'plain_text', text: del ? '지울 업무 고르기' : '고칠 업무 고르기' },
     close: { type: 'plain_text', text: '취소' },
     blocks: [
-      { type: 'context', elements: [{ type: 'mrkdwn', text: '반복 없는 업무만 보여요. 반복 업무는 Team Task에서 고쳐 주세요. `/task 수정 단어` 로 찾을 수도 있어요.' }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: del
+        ? '고르면 지울지 한 번 더 물어봐요. `/task 삭제 단어` 로 찾을 수도 있어요.'
+        : '반복 없는 업무만 보여요. 반복 업무는 Team Task에서 고쳐 주세요. `/task 수정 단어` 로 찾을 수도 있어요.' }] },
       {
         type: 'actions', block_id: 'pick',
         elements: [{
@@ -174,6 +183,17 @@ export function buildPickModal(items: { id: number; label: string }[], meta: { c
         }],
       },
     ],
+  };
+}
+
+/** 지우기 전에 한 번 더 묻는 창 */
+export function buildDeleteConfirm(task: { id: number; title: string; label: string }, channel: string) {
+  return {
+    type: 'modal', callback_id: 'task_delete', private_metadata: JSON.stringify({ channel, taskId: task.id }),
+    title: { type: 'plain_text', text: '업무 지우기' },
+    submit: { type: 'plain_text', text: '삭제' },
+    close: { type: 'plain_text', text: '취소' },
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `🗑️ *${esc(task.title)}* 업무를 지울까요?\n${esc(task.label)}\n지우면 Team Task 목록과 달력에서 사라져요.` } }],
   };
 }
 

@@ -3,7 +3,7 @@
 import { formatDateLabel } from './time';
 
 export type AiIntent = {
-  intent: 'create' | 'done' | 'mine' | 'team' | 'help';
+  intent: 'create' | 'done' | 'delete' | 'mine' | 'team' | 'help';
   title?: string;
   assignees?: string[];
   kind?: 'dated' | 'weekly';
@@ -19,7 +19,7 @@ export type Interpreter = (text: string, ctx: { today: string; members: string[]
 const SCHEMA = {
   type: 'OBJECT',
   properties: {
-    intent: { type: 'STRING', enum: ['create', 'done', 'mine', 'team', 'help'] },
+    intent: { type: 'STRING', enum: ['create', 'done', 'delete', 'mine', 'team', 'help'] },
     title: { type: 'STRING' },
     assignees: { type: 'ARRAY', items: { type: 'STRING' } },
     kind: { type: 'STRING', enum: ['dated', 'weekly'] },
@@ -40,6 +40,7 @@ export function buildPrompt(today: string, members: string[]): string {
     'intent:',
     '- create: 새 업무 등록. title 은 짧은 업무 이름(담당자·날짜·"맡겨 줘" 같은 말은 빼기). 기간이 있거나 "~까지"면 kind=weekly, date=시작일(없으면 오늘), due=마감일. 하루에 하는 일이면 kind=dated, date=그날.',
     '- done: 어떤 업무를 끝냈다는 말. query 에 업무 이름의 핵심 단어.',
+    '- delete: 업무를 지우거나 없애 달라는 말. query 에 업무 이름의 핵심 단어(이름이 없으면 비움).',
     '- mine: 내가 할 일이나 남은 업무를 묻는 말.',
     '- team: 어느 날 팀 전체 할 일을 묻는 말. days=오늘부터 며칠 뒤(오늘 0, 내일 1).',
     '- help: 위 어디에도 안 맞는 말.',
@@ -53,7 +54,7 @@ export function readIntent(raw: string): AiIntent | null {
   try { v = JSON.parse(raw); } catch { return null; }
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
-  const intents = ['create', 'done', 'mine', 'team', 'help'] as const;
+  const intents = ['create', 'done', 'delete', 'mine', 'team', 'help'] as const;
   if (!intents.includes(o.intent as AiIntent['intent'])) return null;
   const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, 200) : undefined);
   const day = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);

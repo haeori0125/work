@@ -8,11 +8,11 @@ import { listActiveMembers } from '@/lib/members';
 import type { AiIntent, Interpreter } from '@/lib/gemini';
 import { createRequest } from '@/lib/requests';
 import {
-  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import {
-  createTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
+  createTask, deleteTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
 } from '@/lib/tasks';
 import { addDays, formatDateLabel, formatKstTime, kstDate, weekStartOf } from '@/lib/time';
 
@@ -23,7 +23,7 @@ export type SlackClient = {
   /** 명령어·버튼이 준 response_url로 답장 */
   respond: (url: string, body: Json) => Promise<void>;
 };
-export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string; interpret?: Interpreter | null };
+export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string; interpret?: Interpreter | null; responseUrl?: string };
 export type Handled = { reply: Json | null; later?: () => Promise<void> };
 
 const ephemeral = (text: string) => ({ response_type: 'ephemeral', text });
@@ -37,10 +37,25 @@ function errText(e: unknown): string {
 
 // ── /task 명령어 ──────────────────────────────────────────
 export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
-  const slackUser = form.get('user_id') ?? '';
-  const responseUrl = form.get('response_url') ?? '';
+  ctx.responseUrl = form.get('response_url') ?? '';
   const cmd = parseCommand(form.get('text') ?? '');
-  const say = (text: string) => ctx.slack.respond(responseUrl, ephemeral(text));
+  const handled = commandInner(form, cmd, ctx);
+  // 답을 찾는 동안 바로 '확인 중' 표시(답이 오면 그 자리를 바꾸고, 창이 열리면 지운다)
+  if (handled.later && !handled.reply) {
+    handled.reply = ephemeral(cmd.kind === 'create' && ctx.interpret ? '🤖 알아듣는 중이에요…' : '⏳ 확인하는 중이에요…');
+  }
+  return handled;
+}
+
+/** 확인 중 표시 지우기(창을 열었을 때) */
+async function clearLoading(ctx: SlackCtx) {
+  if (ctx.responseUrl) await ctx.slack.respond(ctx.responseUrl, { delete_original: true });
+}
+
+function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand>, ctx: SlackCtx): Handled {
+  const slackUser = form.get('user_id') ?? '';
+  const responseUrl = ctx.responseUrl ?? '';
+  const say = (text: string) => ctx.slack.respond(responseUrl, { replace_original: true, ...ephemeral(text) });
   if (cmd.kind === 'help') return { reply: ephemeral(HELP_TEXT) };
   if (cmd.kind === 'link') {
     return {
@@ -63,7 +78,7 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
     return {
       reply: null,
       later: async () => {
-        try { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, cmd.query)) }); }
+        try { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, cmd.query)) }); }
         catch (e) { await say(errText(e)); }
       },
     };
@@ -77,10 +92,13 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
           const user = await findUserBySlack(ctx.db, slackUser);
           if (cmd.kind === 'mine' && !user) { await say(NOT_LINKED); return; }
           const msg = cmd.kind === 'mine' ? (await digestMessage(ctx, user!.id)).msg : (await morningMessage(ctx, addDays(kstDate(ctx.now), cmd.days))).msg;
-          await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...msg });
+          await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...msg });
         } catch (e) { await say(errText(e)); }
       },
     };
+  }
+  if (cmd.kind === 'delete') {
+    return { reply: null, later: () => openDelete(ctx, slackUser, cmd.query, form.get('channel_id') ?? '', form.get('trigger_id'), say) };
   }
   if (cmd.kind === 'edit') {
     // 고칠 업무 고르기(단어로 하나만 찾아지면 바로 수정 창)
@@ -98,7 +116,8 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
             : buildPickModal(items, { channel });
           if (!view) { await say('업무를 찾을 수 없어요.'); return; }
           const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
-          if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
+          if (res.ok) await clearLoading(ctx);
+          else await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
         } catch (e) { await say(errText(e)); }
       },
     };
@@ -114,25 +133,28 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
         const today = kstDate(ctx.now);
         const meta: ModalMeta = { channel: form.get('channel_id') ?? '', asRequest: user.role !== 'admin' };
         let initial: ModalInitial | undefined;
+        let warned = false;
         // 자유로운 말이면 Gemini로 알아듣기. 막히면 알리고 정해진 말(쓴 글자 그대로 제목)로 넘어간다
         if (ctx.interpret && cmd.title) {
           const r = await ctx.interpret(cmd.title, { today, members: members.map((m) => m.name) });
           if (!r.ok) {
+            warned = true; // 이 안내는 창이 열려도 남겨 둔다
             await say(r.reason === 'blocked'
               ? '⚠️ Gemini 무료 한도에 막혀서 정해진 말 방식으로 처리했어요. (`/task 도움말` 에 쓸 수 있는 말이 있어요)'
               : '⚠️ Gemini가 응답하지 않아서 정해진 말 방식으로 처리했어요.');
           } else {
             const ai = r.value;
-            if (ai.intent === 'mine') { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await digestMessage(ctx, user.id)).msg }); return; }
-            if (ai.intent === 'team') { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await morningMessage(ctx, addDays(today, ai.days ?? 0))).msg }); return; }
-            if (ai.intent === 'done' && ai.query) { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, ai.query)) }); return; }
+            if (ai.intent === 'mine') { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await digestMessage(ctx, user.id)).msg }); return; }
+            if (ai.intent === 'team') { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await morningMessage(ctx, addDays(today, ai.days ?? 0))).msg }); return; }
+            if (ai.intent === 'done' && ai.query) { await ctx.slack.respond(responseUrl, { replace_original: true, response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, ai.query)) }); return; }
+            if (ai.intent === 'delete') { await openDelete(ctx, slackUser, ai.query ?? '', meta.channel, form.get('trigger_id'), say); return; }
             if (ai.intent === 'help') { await say(HELP_TEXT); return; }
             initial = initialFromAi(ai, cmd.title, today, members);
           }
         }
         const view = buildTaskModal({ title: initial?.title ?? cmd.title, today, members, me: user.id, meta, initial });
         const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
-        if (res.ok) return;
+        if (res.ok) { if (!warned) await clearLoading(ctx); return; }
         if (res.error !== 'expired_trigger_id') { await say(`창을 열지 못했어요 (${res.error}).`); return; }
         // 알아듣는 데 시간이 걸려 창을 열 시간이 지났으면: 버튼을 누르면 채운 그대로 열린다
         const value = JSON.stringify({ meta, initial: initial ?? null, title: cmd.title });
@@ -261,6 +283,10 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
     if ('errors' in read) return { reply: { response_action: 'errors', errors: read.errors } };
     return { reply: null, later: () => submitEdit(p.user.id, meta, read.input, ctx) };
   }
+  if (p.type === 'view_submission' && p.view?.callback_id === 'task_delete') {
+    const meta = JSON.parse(p.view.private_metadata || '{}') as { channel: string; taskId: number };
+    return { reply: null, later: () => submitDelete(p.user.id, meta, ctx) };
+  }
   if (p.type === 'block_actions' && p.view?.callback_id === 'task_pick' && p.actions?.[0]?.action_id === 'pick_task') {
     // 고를 업무를 정하면 같은 창을 수정 창으로 바꾼다
     const view = p.view, act = p.actions[0] as { selected_option?: { value: string } };
@@ -269,8 +295,11 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
       later: async () => {
         const user = await findUserBySlack(ctx.db, p.user.id);
         if (!user) return;
-        const meta = JSON.parse(view.private_metadata || '{}') as { channel: string };
-        const next = await editModal(ctx, Number(act.selected_option?.value), user, meta.channel);
+        const meta = JSON.parse(view.private_metadata || '{}') as { channel: string; mode?: 'edit' | 'delete' };
+        const id = Number(act.selected_option?.value);
+        const next = meta.mode === 'delete'
+          ? (await deletableTasks(ctx.db, '')).filter((x) => x.id === id).map((x) => buildDeleteConfirm(x, meta.channel))[0]
+          : await editModal(ctx, id, user, meta.channel);
         if (next) await ctx.slack.call('views.update', { view_id: view.id, hash: view.hash, view: next });
       },
     };
@@ -448,6 +477,46 @@ async function editableTasks(db: Db, query: string): Promise<{ id: number; label
     .sort((a, b) => (b.due ?? b.start).localeCompare(a.due ?? a.start) || b.id - a.id)
     .slice(0, 100)
     .map((r) => ({ id: r.id, label: `${formatDateLabel(r.due ?? r.start)} ${r.title}` }));
+}
+
+/** 지울 수 있는 업무(반복 업무 포함) */
+async function deletableTasks(db: Db, query: string): Promise<{ id: number; title: string; label: string }[]> {
+  const rows = await db.select({ id: tasks.id, title: tasks.title, start: tasks.startDate, due: tasks.dueDate, repeat: tasks.repeat }).from(tasks)
+    .where(isNull(tasks.deletedAt));
+  const q = query.toLowerCase().replace(/\s+/g, '');
+  return rows.filter((r) => !q || r.title.toLowerCase().replace(/\s+/g, '').includes(q))
+    .sort((a, b) => (b.due ?? b.start).localeCompare(a.due ?? a.start) || b.id - a.id)
+    .slice(0, 100)
+    .map((r) => ({ id: r.id, title: r.title, label: `${formatDateLabel(r.due ?? r.start)}${r.repeat !== 'none' ? ' ↻반복' : ''} ${r.title}` }));
+}
+
+/** /task 삭제: 관리자만. 하나만 찾아지면 바로 확인 창, 아니면 고르기 창 */
+async function openDelete(ctx: SlackCtx, slackUser: string, query: string, channel: string, trigger: string | null, say: (t: string) => Promise<unknown>) {
+  try {
+    const user = await findUserBySlack(ctx.db, slackUser);
+    if (!user) { await say(NOT_LINKED); return; }
+    if (user.role !== 'admin') { await say('업무 삭제는 관리자만 할 수 있어요. 지워야 할 업무가 있으면 관리자에게 알려 주세요.'); return; }
+    const items = await deletableTasks(ctx.db, query);
+    if (!items.length) { await say(query ? `'${query}' 이(가) 들어간 업무가 없어요.` : '지울 업무가 없어요.'); return; }
+    const view = items.length === 1 && query ? buildDeleteConfirm(items[0], channel) : buildPickModal(items, { channel, mode: 'delete' });
+    const res = await ctx.slack.call('views.open', { trigger_id: trigger, view });
+    if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
+    else await clearLoading(ctx);
+  } catch (e) { await say(errText(e)); }
+}
+
+async function submitDelete(slackUser: string, meta: { channel: string; taskId: number }, ctx: SlackCtx) {
+  try {
+    const user = await findUserBySlack(ctx.db, slackUser);
+    if (!user || user.role !== 'admin') { await tellUser(ctx, meta.channel, slackUser, '업무 삭제는 관리자만 할 수 있어요.'); return; }
+    const [t] = await ctx.db.select({ title: tasks.title, ch: tasks.slackChannel, ts: tasks.slackTs }).from(tasks)
+      .where(and(eq(tasks.id, meta.taskId), isNull(tasks.deletedAt)));
+    if (!t) { await tellUser(ctx, meta.channel, slackUser, '이미 지워진 업무예요.'); return; }
+    await deleteTask(ctx.db, meta.taskId, ctx.now);
+    // 슬랙에서 등록한 업무면 채널 메시지도 '지웠어요'로
+    if (t.ch && t.ts) await ctx.slack.call('chat.update', { channel: t.ch, ts: t.ts, text: `🗑️ ~${t.title}~ 업무를 지웠어요`, blocks: [] });
+    await tellUser(ctx, meta.channel, slackUser, `🗑️ *${t.title}* 업무를 지웠어요.`);
+  } catch (e) { await tellUser(ctx, meta.channel, slackUser, errText(e)); }
 }
 
 /** 그 업무 내용으로 채운 수정 창 */
