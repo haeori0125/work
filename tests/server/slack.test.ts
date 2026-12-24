@@ -381,5 +381,12 @@ describe('slack /task', () => {
     await mention('모의고사 검수');
     expect(calls.map((c) => c.method)).toEqual(['chat.postMessage']);
     expect(JSON.stringify(calls[0].body)).toContain('open_create');
+    // 수정도 멘션으로: 버튼 → 누르면 창
+    calls = [];
+    await mention('수정 오늘');
+    const btn = (calls[0].body.blocks as { elements?: { action_id: string; value: string }[] }[]).flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'open_view')!;
+    calls = [];
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UADMIN' }, trigger_id: 'T9', response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'open_view', value: btn.value }] } as never, ctx));
+    expect(calls[0]).toMatchObject({ method: 'views.open', body: { trigger_id: 'T9' } });
   });
 });

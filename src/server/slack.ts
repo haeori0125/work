@@ -164,7 +164,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
             ? await editModal(ctx, items[0].id, user, channel)
             : buildPickModal(items, { channel });
           if (!view) { await say('업무를 찾을 수 없어요.'); return; }
-          if (!form.get('trigger_id')) { await say('고치는 창은 채널 입력창의 `/task` 로만 열 수 있어요. 채널에서 다시 써 주세요.'); return; }
+          if (!form.get('trigger_id')) { await out.send(openButton('edit', cmd.query, channel, '수정 창 열기')); return; }
           const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
           if (res.ok) await out.opened();
           else await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
@@ -326,6 +326,17 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   };
 }
 
+/** 멘션에서는 창을 바로 못 열어서, 누르면 열리는 버튼 */
+function openButton(kind: 'edit' | 'delete', query: string, channel: string, label: string) {
+  return {
+    text: label,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `아래 버튼을 누르면 ${kind === 'edit' ? '고칠' : '지울'} 업무를 고르는 창이 열려요.` } },
+      { type: 'actions', elements: [{ type: 'button', style: kind === 'delete' ? 'danger' : 'primary', text: { type: 'plain_text', text: label }, action_id: 'open_view', value: JSON.stringify({ kind, query, channel }).slice(0, 1900) }] },
+    ],
+  };
+}
+
 function onMention(m: { bot: string; channel: string; user: string; text: string; thread: string }, ctx: SlackCtx): Handled {
   const cmd = parseCommand(m.text);
   const form = new URLSearchParams({ user_id: m.user, channel_id: m.channel, text: m.text });
@@ -411,6 +422,17 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
   }
   if (p.type === 'block_actions') {
     const act = p.actions?.[0];
+    if (act && act.action_id === 'open_view' && act.value) {
+      // 멘션으로 부른 수정·삭제: 버튼을 누르면(창을 열 수 있는 순간) /task 와 같은 흐름
+      const v = JSON.parse(act.value) as { kind: 'edit' | 'delete'; query: string; channel: string };
+      const form = new URLSearchParams({ user_id: p.user.id, channel_id: v.channel, trigger_id: p.trigger_id ?? '', text: '' });
+      ctx.out = {
+        start: async () => {},
+        send: async (msg) => { if (p.response_url) await ctx.slack.respond(p.response_url, { response_type: 'ephemeral', replace_original: false, ...msg }); },
+        opened: async () => {},
+      };
+      return commandInner(form, { kind: v.kind, query: v.query }, ctx);
+    }
     if (act && act.action_id === 'open_create' && act.value) {
       const value = act.value;
       return {
@@ -594,7 +616,7 @@ async function openDelete(ctx: SlackCtx, slackUser: string, query: string, chann
     const items = await deletableTasks(ctx.db, query);
     if (!items.length) { await say(query ? `'${query}' 이(가) 들어간 업무가 없어요.` : '지울 업무가 없어요.'); return; }
     const view = items.length === 1 && query ? buildDeleteConfirm(items[0], channel) : buildPickModal(items, { channel, mode: 'delete' });
-    if (!trigger) { await say('지우는 창은 채널 입력창의 `/task` 로만 열 수 있어요. 채널에서 다시 써 주세요.'); return; }
+    if (!trigger) { await ctx.out?.send(openButton('delete', query, channel, '삭제 창 열기')); return; }
     const res = await ctx.slack.call('views.open', { trigger_id: trigger, view });
     if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
     else await ctx.out?.opened();
