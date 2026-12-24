@@ -20,6 +20,8 @@ export type SlackCommand =
   | { kind: 'unlink' }
   | { kind: 'help' }
   | { kind: 'edit'; query: string }
+  | { kind: 'mine' }
+  | { kind: 'team' }
   | { kind: 'create'; title: string };
 
 export function parseCommand(text: string): SlackCommand {
@@ -31,6 +33,11 @@ export function parseCommand(text: string): SlackCommand {
   const edit = t.match(/^(?:수정|edit)(?:\s+(.*))?$/i);
   if (edit) return { kind: 'edit', query: (edit[1] ?? '').trim() };
   if (/^(?:도움말|help|\?)$/i.test(t)) return { kind: 'help' };
+  // 목록 보기: "오늘", "팀", "전체" → 팀 전체 / "내 업무", "남은 거 뭐 있어?" 같은 질문 → 내 남은 업무
+  if (/^(?:오늘|팀|전체|today|team)(?:\s*(?:할\s*일|업무))?\s*[?？]?$/i.test(t)) return { kind: 'team' };
+  if (/^(?:내\s*(?:업무|할\s*일)?|남은\s*(?:업무|일|거)?|목록|list|mine)$/i.test(t)
+    || /(?:뭐|무엇|뭔|머)\s*(?:있|남|해)|남은|내\s*업무|내\s*할\s*일|할\s*일\s*(?:뭐|알려|보여)|알려\s*줘|보여\s*줘/.test(t)
+    || /[?？]$/.test(t)) return { kind: 'mine' };
   return { kind: 'create', title: t };
 }
 
@@ -38,6 +45,8 @@ export const HELP_TEXT = [
   '*Team Task 슬랙 명령어*',
   '• `/task 할 일` : 업무 등록 창을 열어요(담당자·날짜 고르기)',
   '• `/task 연결 123456` : Team Task 설정 → 슬랙 연결에서 받은 코드로 계정 연결',
+  '• `/task 내 업무` : 내가 아직 안 끝낸 업무 (`/task 남은 거 뭐 있어?` 처럼 물어봐도 돼요)',
+  '• `/task 오늘` : 오늘 팀 전체 할 일',
   '• `/task 수정` : 업무 고치기 (`/task 수정 단어` 로 찾기)',
   '• `/task 해제` : 슬랙 연결 끊기',
   '관리자가 등록하면 바로 업무가 되고, 멤버가 등록하면 관리자 승인을 기다리는 요청이 돼요.',

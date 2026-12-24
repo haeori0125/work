@@ -58,6 +58,20 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
       later: async () => { await say((await unlinkSlack(ctx.db, { slackUserId: slackUser })) ? '연결을 끊었어요.' : '연결된 계정이 없어요.'); },
     };
   }
+  if (cmd.kind === 'mine' || cmd.kind === 'team') {
+    // 목록은 나에게만 보이게. 버튼을 누르면 그 자리에서 다시 그려진다
+    return {
+      reply: null,
+      later: async () => {
+        try {
+          const user = await findUserBySlack(ctx.db, slackUser);
+          if (cmd.kind === 'mine' && !user) { await say(NOT_LINKED); return; }
+          const msg = cmd.kind === 'mine' ? (await digestMessage(ctx, user!.id)).msg : (await morningMessage(ctx)).msg;
+          await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...msg });
+        } catch (e) { await say(errText(e)); }
+      },
+    };
+  }
   if (cmd.kind === 'edit') {
     // 고칠 업무 고르기(단어로 하나만 찾아지면 바로 수정 창)
     return {
@@ -339,7 +353,7 @@ async function digestMessage(ctx: SlackCtx, userId: number, lists?: { today: Occ
   const l = lists ?? { today: await getTodayOccurrences(ctx.db, today), past: await getPastOccurrences(ctx.db, today) };
   const mine = (list: Occurrence[]) => list.filter((o) => isMineToFinish(o, userId)).map((o) => itemOf(o, { when: whenOf(o) }));
   const t = mine(l.today), past = mine(l.past);
-  return { count: t.length + past.length, msg: buildDigest({ dateLabel: `${formatDateLabel(today)} 저녁`, today: t, past, siteUrl: ctx.siteUrl }) };
+  return { count: t.length + past.length, msg: buildDigest({ dateLabel: formatDateLabel(today), today: t, past, siteUrl: ctx.siteUrl }) };
 }
 
 /** 매일 저녁: 슬랙을 연결한 사람마다 아직 안 끝낸 업무를 DM으로(없으면 안 보냄). 보낸 사람 수 */

@@ -103,4 +103,10 @@ describe('linking', () => {
     const { code } = await createLinkCode(db, a, at('2026-12-23T00:00:00Z'));
     expect(await codeOf(redeemLinkCode(db, code, 'U9', at('2026-12-23T00:11:00Z')))).toBe('invalid');
   });
+
+  it('reads list questions instead of opening the create form', () => {
+    for (const t of ['지금 내가 남은 업무 뭐있어', '내 업무', '남은 거', '할 일 알려줘', '뭐 해야 돼?', 'list']) expect(parseCommand(t).kind, t).toBe('mine');
+    for (const t of ['오늘', '오늘 할 일', '팀 업무', '전체']) expect(parseCommand(t).kind, t).toBe('team');
+    for (const t of ['모의고사 검수', '오늘 회의록 정리', '내지 디자인']) expect(parseCommand(t).kind, t).toBe('create');
+  });
 });
