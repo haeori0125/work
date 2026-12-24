@@ -37,6 +37,13 @@ export type SlackCommand =
   | { kind: 'assign'; text: string }
   | { kind: 'create'; title: string };
 
+/** 등록으로 읽혔지만 질문·부탁처럼 보이는 말("민지 언제 와?", "이거 어떻게 해") → 못 알아들었다고 말하는 게 낫다 */
+export function looksLikeQuestion(text: string): boolean {
+  const t = text.trim();
+  if (/맡겨|맡아|부탁|등록|추가해|만들어|넣어\s*줘|까지/.test(t)) return false;
+  return /[?？]\s*$|뭐|뭘|무슨|언제|누가|누구|어디|어떻게|몇\s|왜|알려|보여|있어|있나|있니|인가|할까|돼\s*$|되나|야\s*$|니\s*$|해\s*줘\s*$|줘\s*$|주세요\s*$/.test(t);
+}
+
 /** 띄어쓰기·줄임말을 한 가지로: "이번주"→"이번 주", "금욜"→"금요일", "할일"→"할 일" */
 export function normalizeAsk(text: string): string {
   return text.trim()

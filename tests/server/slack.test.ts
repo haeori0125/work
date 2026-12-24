@@ -56,6 +56,14 @@ describe('slack /task', () => {
     expect(calls).toEqual([]);
   });
 
+  it('says it did not understand a question-like phrase instead of opening the modal', async () => {
+    await run(onCommand(cmd({ text: '이거 어떻게 하는 거야?' }), ctx));
+    expect(calls.map((c) => c.method)).not.toContain('views.open');
+    const body = JSON.stringify(responses.at(-1)!.body);
+    expect(body).toContain('잘 못 알아들었어요');
+    expect(body).toContain('open_create');
+  });
+
   it('opens the modal; admin creates a task, posts it to the channel and remembers where', async () => {
     await run(onCommand(cmd({ text: '모의고사 검수' }), ctx));
     expect(calls[0].method).toBe('views.open');

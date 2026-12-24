@@ -8,7 +8,7 @@ import { listActiveMembers } from '@/lib/members';
 import type { AiIntent, Interpreter } from '@/lib/gemini';
 import { createRequest } from '@/lib/requests';
 import {
-  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  DM_HELP_TEXT, looksLikeQuestion, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import { MORE_KINDS, answerMore, applyAssign, applyOnsite, redrawMore } from './slack-more';
@@ -202,9 +202,23 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
         const today = kstDate(ctx.now);
         const meta: ModalMeta = { channel: form.get('channel_id') ?? '', asRequest: user.role !== 'admin' };
         let initial: ModalInitial | undefined;
+        // 못 알아들은 말: 그렇다고 말하고, 할 일이 맞으면 버튼으로 등록
+        const notUnderstood = async () => {
+          const value = JSON.stringify({ meta, initial: null, title: cmd.title });
+          await out.send({
+            text: '잘 못 알아들었어요',
+            blocks: [
+              { type: 'section', text: { type: 'mrkdwn', text: `🤔 *“${plain(cmd.title).slice(0, 80)}”* 은(는) 잘 못 알아들었어요.\n이렇게 물어보면 알아들어요: \`/task 내 업무\` · \`/task 이번 주 할 일\` · \`/task 민지 할 일\` · \`/task 검수 완료\` · \`/task 금요일 출근\`` } },
+              { type: 'context', elements: [{ type: 'mrkdwn', text: '할 일로 등록하려던 거면 아래 버튼을 눌러 주세요. 전체 목록은 `/task 도움말`이에요.' }] },
+              { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: '이 말로 업무 등록' }, action_id: 'open_create', value: value.slice(0, 2000) }] },
+            ],
+          });
+        };
+        let aiTried = false;
         // 자유로운 말이면 Gemini로 알아듣기. 막히면 알리고 정해진 말(쓴 글자 그대로 제목)로 넘어간다
         if (ctx.interpret && cmd.title) {
           const r = await ctx.interpret(cmd.title, { today, members: members.map((m) => m.name) });
+          aiTried = r.ok;
           if (!r.ok) {
             await say(r.reason === 'blocked'
               ? '⚠️ Gemini 무료 한도에 막혀서 정해진 말 방식으로 처리했어요. (`/task 도움말` 에 쓸 수 있는 말이 있어요)'
@@ -215,10 +229,12 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
             if (ai.intent === 'team') { await out.send({ ...(await morningMessage(ctx, addDays(today, ai.days ?? 0))).msg }); return; }
             if (ai.intent === 'done' && ai.query) { await out.send({ ...(await finishByName(ctx, slackUser, ai.query)) }); return; }
             if (ai.intent === 'delete') { await openDelete(ctx, slackUser, ai.query ?? '', meta.channel, form.get('trigger_id'), say); return; }
-            if (ai.intent === 'help') { await say(HELP_TEXT); return; }
+            if (ai.intent === 'help') { await notUnderstood(); return; }
             initial = initialFromAi(ai, cmd.title, today, members);
           }
         }
+        // Gemini 없이 정해진 말로만 읽었는데 질문처럼 보이면: 창을 바로 열지 않는다
+        if (!aiTried && looksLikeQuestion(cmd.title)) { await notUnderstood(); return; }
         const view = buildTaskModal({ title: initial?.title ?? cmd.title, today, members, me: user.id, meta, initial });
         const res = form.get('trigger_id') ? await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view }) : { ok: false, error: 'expired_trigger_id' };
         if (res.ok) { await out.opened(); return; }
