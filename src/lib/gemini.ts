@@ -85,16 +85,23 @@ export function geminiFromEnv(fetcher: typeof fetch = fetch): Interpreter | null
           contents: [{ role: 'user', parts: [{ text: text.slice(0, 500) }] }],
           generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: SCHEMA },
         }),
-        signal: AbortSignal.timeout(4000),
+        // 늦으면 슬랙 쪽은 [등록 창 열기] 버튼으로 이어 가므로 넉넉히 기다린다
+        signal: AbortSignal.timeout(8000),
       });
       if (res.status === 429) { console.warn('[gemini] 무료 한도에 막혔어요(429)'); return { ok: false, reason: 'blocked' }; }
-      if (!res.ok) { console.warn(`[gemini] 오류 ${res.status}`); return { ok: false, reason: 'error' }; }
+      if (!res.ok) {
+        // 구글이 알려 준 이유를 Vercel 기록에 남긴다(키 값은 안 남김): 모델 이름이 틀리면 404, 키가 틀리면 400/403
+        const why = await res.text().then((t) => { try { return (JSON.parse(t) as { error?: { message?: string } }).error?.message ?? t; } catch { return t; } }).catch(() => '');
+        console.warn(`[gemini] 오류 ${res.status} (모델 ${model}): ${String(why).slice(0, 300)}`);
+        return { ok: false, reason: 'error' };
+      }
       const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
       const value = readIntent(data.candidates?.[0]?.content?.parts?.[0]?.text ?? '');
-      if (!value) { console.warn('[gemini] 알아들을 수 없는 답'); return { ok: false, reason: 'error' }; }
+      if (!value) { console.warn(`[gemini] 알아들을 수 없는 답: ${JSON.stringify(data).slice(0, 300)}`); return { ok: false, reason: 'error' }; }
       return { ok: true, value };
     } catch (e) {
-      console.warn('[gemini] 응답 없음', e instanceof Error ? e.name : e);
+      const timeout = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+      console.warn(timeout ? `[gemini] 8초 안에 답이 없었어요 (모델 ${model})` : `[gemini] 연결 실패: ${e instanceof Error ? e.message : String(e)}`);
       return { ok: false, reason: 'error' };
     }
   };
