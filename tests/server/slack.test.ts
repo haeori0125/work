@@ -381,6 +381,16 @@ describe('slack /task', () => {
     await mention('모의고사 검수');
     expect(calls.map((c) => c.method)).toEqual(['chat.postMessage']);
     expect(JSON.stringify(calls[0].body)).toContain('open_create');
+    // 멘션 목록의 '앱' 쪽(<@B…>)으로 불러도: 채널 글로 받아서 답한다
+    calls = [];
+    ctx.slack = fake({ 'auth.test': { user_id: 'UBOT', bot_id: 'BBOT' } });
+    await run(onEvent({ type: 'event_callback', event: { type: 'message', channel_type: 'group', channel: 'C1', user: 'UMEM', text: '<@BBOT> 내 업무', ts: '9.2' } }, ctx));
+    expect(calls.find((c) => c.method === 'chat.postMessage')!.body).toMatchObject({ thread_ts: '9.2' });
+    // 봇 사용자로 부른 글은 app_mention 이 맡으니 여기선 무시(두 번 답하지 않게)
+    calls = [];
+    await run(onEvent({ type: 'event_callback', event: { type: 'message', channel_type: 'group', channel: 'C1', user: 'UMEM', text: '<@UBOT> <@BBOT> 내 업무', ts: '9.3' } }, ctx));
+    expect(calls.filter((c) => c.method === 'chat.postMessage')).toEqual([]);
+    ctx.slack = fake();
     // 수정도 멘션으로: 버튼 → 누르면 창
     calls = [];
     await mention('수정 오늘');

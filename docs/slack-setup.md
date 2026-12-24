@@ -37,12 +37,16 @@ oauth_config:
       - im:write
       - im:history
       - app_mentions:read
+      - channels:history
+      - groups:history
 settings:
   event_subscriptions:
     request_url: https://ineedcaffeine-sunduck.vercel.app/api/slack/events
     bot_events:
       - message.im
       - app_mention
+      - message.channels
+      - message.groups
   interactivity:
     is_enabled: true
     request_url: https://ineedcaffeine-sunduck.vercel.app/api/slack/interactions
@@ -135,3 +139,6 @@ Vercel 프로젝트 → **Settings → Environment Variables**에 아래 두 값
 1. **Event Subscriptions** → **Enable Events** 켜기 → **Request URL** 에 `https://ineedcaffeine-sunduck.vercel.app/api/slack/events` → **Verified ✔** 확인
 2. 같은 화면 **Subscribe to bot events** → **Add Bot User Event** → `app_mention` 추가 → **Save Changes**
 3. 위쪽에 뜨는 **reinstall your app** 을 눌러 권한(`app_mentions:read`)을 승인
+
+멘션 목록에 taskbot 이 두 줄(앱 · 봇)로 보이는데, '앱' 쪽으로 부르면 슬랙이 멘션 알림(app_mention)을 보내지 않아요.
+그래서 봇이 들어간 채널의 글(`message.channels`, `message.groups`)도 받아서, 앱 쪽으로 부른 글도 알아듣게 했어요(봇은 자기를 부른 글에만 답하고 다른 글은 무시해요).

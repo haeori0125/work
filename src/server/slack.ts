@@ -293,6 +293,22 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   if (body.type === 'event_callback' && e?.type === 'app_mention' && e.user && e.channel && !e.bot_id) {
     return onMention({ bot: (e.text ?? '').match(/<@([A-Z0-9]+)>/)?.[1] ?? '', channel: e.channel, user: e.user, text: (e.text ?? '').replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: e.thread_ts ?? e.ts ?? '' }, ctx);
   }
+  // 멘션 목록에서 '앱' 쪽 taskbot 을 고르면 슬랙이 app_mention 을 안 보낸다(<@B…> 로 붙는다).
+  // 채널 글을 받아서 앱 번호로 부른 글도 멘션처럼 처리한다(봇 사용자로 부른 글은 app_mention 이 맡는다)
+  if (body.type === 'event_callback' && e?.type === 'message' && (e.channel_type === 'channel' || e.channel_type === 'group')
+    && !e.bot_id && !e.subtype && e.user && e.channel && /<@B[A-Z0-9]+>/.test(e.text ?? '')) {
+    const ev = e;
+    return {
+      reply: null,
+      later: async () => {
+        const me = await botIds(ctx);
+        const text = ev.text ?? '';
+        if (!me.botId || !text.includes(`<@${me.botId}>`) || (me.userId && text.includes(`<@${me.userId}>`))) return;
+        const h = onMention({ bot: me.userId, channel: ev.channel!, user: ev.user!, text: text.replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: ev.thread_ts ?? ev.ts ?? '' }, ctx);
+        await h.later?.();
+      },
+    };
+  }
   // 봇 DM에 사람이 쓴 글만(봇이 보낸 글·수정·삭제 알림은 무시)
   if (body.type !== 'event_callback' || e?.type !== 'message' || e.channel_type !== 'im' || e.bot_id || e.subtype || !e.user || !e.channel) return { reply: null };
   const channel = e.channel, slackUser = e.user, text = (e.text ?? '').trim();
@@ -324,6 +340,16 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
       } catch (err) { await post({ text: errText(err) }); }
     },
   };
+}
+
+/** 이 봇의 사용자 번호(U…)와 앱 봇 번호(B…). 한 번 물어보고 기억한다 */
+let botIdCache: { userId: string; botId: string } | null = null;
+async function botIds(ctx: SlackCtx): Promise<{ userId: string; botId: string }> {
+  if (botIdCache) return botIdCache;
+  const r = await ctx.slack.call('auth.test', {});
+  const ids = { userId: typeof r.user_id === 'string' ? r.user_id : '', botId: typeof r.bot_id === 'string' ? r.bot_id : '' };
+  if (r.ok) botIdCache = ids;
+  return ids;
 }
 
 /** "`/task 내 업무`" → "@봇 `내 업무`" (연결은 / 명령어로만 안내) */
