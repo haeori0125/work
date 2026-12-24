@@ -25,7 +25,7 @@ export function SlackPanel({ linked }: { linked: boolean }) {
           <p className="muted" style={{ margin: 0 }}>연결하면 슬랙에서 <code>/task 할 일</code> 로 바로 업무를 등록하고, 슬랙 메시지의 완료 버튼으로 체크할 수 있어요.</p>
           {code ? (
             <div className="slack-code">
-              <p style={{ margin: 0 }}>슬랙 아무 채널에서 아래처럼 입력하세요. <span className="muted">(10분 안에)</span></p>
+              <p style={{ margin: 0 }}>슬랙 아무 채널에서 아래처럼 입력하세요. <code>@taskbot 연결 {code}</code> 처럼 봇을 불러도 돼요. <span className="muted">(10분 안에)</span></p>
               <div className="slack-line">
                 <code>{line}</code>
                 <button type="button" className="btn small" onClick={() => { void navigator.clipboard?.writeText(line); toast('복사했어요'); }}>복사</button>

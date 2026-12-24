@@ -30,7 +30,7 @@ export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string;
 export type Handled = { reply: Json | null; later?: () => Promise<void> };
 
 const ephemeral = (text: string) => ({ response_type: 'ephemeral', text });
-const NOT_LINKED = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/task 연결 123456` 처럼 입력하면 돼요.';
+const NOT_LINKED = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/task 연결 123456` 처럼 입력하면 돼요. (`@taskbot 연결 123456` 도 돼요)';
 
 function errText(e: unknown): string {
   if (e instanceof AppError) { console.warn('[slack]', e.code, e.message); return e.message; }
@@ -112,7 +112,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
       later: async () => {
         try {
           const { name } = await redeemLinkCode(ctx.db, cmd.code, slackUser, ctx.now);
-          await say(`✅ Team Task *${name}* 님 계정과 연결됐어요. 이제 \`/task 할 일\` 로 업무를 등록할 수 있어요.`);
+          await say(`✅ Team Task *${name}* 님 계정과 연결됐어요. 이제 \`@taskbot 내 업무\` 처럼 불러서 쓰면 돼요.`);
         } catch (e) { await say(errText(e)); }
       },
     };
@@ -354,7 +354,7 @@ async function botIds(ctx: SlackCtx): Promise<{ userId: string; botId: string }>
 
 /** "`/task 내 업무`" → "@봇 `내 업무`" (연결은 / 명령어로만 안내) */
 function asMention(text: string, bot: string): string {
-  return text.replace(/`\/task ([^`]*)`/g, (all, rest: string) => (/^(?:연결|해제)/.test(rest) ? all : bot ? `<@${bot}> \`${rest}\`` : `\`${rest}\``));
+  return text.replace(/`\/task ([^`]*)`/g, (_all, rest: string) => (bot ? `<@${bot}> \`${rest}\`` : `\`${rest}\``));
 }
 
 /** 멘션에서는 창을 바로 못 열어서, 누르면 열리는 버튼 */
@@ -383,6 +383,17 @@ function onMention(m: { bot: string; channel: string; user: string; text: string
     opened: async () => {},
   };
   if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT }); } };
+  // 연결·해제 답은 그 사람에게만(스레드 안, 다른 사람에게는 안 보이게)
+  if (cmd.kind === 'link' || cmd.kind === 'unlink') {
+    ctx.out = {
+      start: async () => {},
+      send: async (msg) => {
+        const r = await ctx.slack.call('chat.postEphemeral', { channel: m.channel, user: m.user, thread_ts: m.thread, ...msg });
+        if (!r.ok) console.warn(`[slack mention] 연결 답을 못 보냈어요: ${r.error}`);
+      },
+      opened: async () => {},
+    };
+  }
   const h = commandInner(form, cmd, ctx);
   return { reply: null, later: h.later ?? (async () => { await ctx.out!.send({ text: (h.reply as { text?: string } | null)?.text ?? HELP_TEXT }); }) };
 }

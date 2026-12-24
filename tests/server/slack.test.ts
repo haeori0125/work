@@ -381,6 +381,11 @@ describe('slack /task', () => {
     await mention('모의고사 검수');
     expect(calls.map((c) => c.method)).toEqual(['chat.postMessage']);
     expect(JSON.stringify(calls[0].body)).toContain('open_create');
+    // 멘션으로 연결: 답은 그 사람에게만(postEphemeral)
+    calls = [];
+    await run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UNEW', text: '<@UBOT> 연결 000000', ts: '9.1' } }, ctx));
+    expect(calls.map((c) => c.method)).toEqual(['chat.postEphemeral']);
+    expect(calls[0].body).toMatchObject({ user: 'UNEW', thread_ts: '9.1' });
     // 멘션 목록의 '앱' 쪽(<@B…>)으로 불러도: 채널 글로 받아서 답한다
     calls = [];
     ctx.slack = fake({ 'auth.test': { user_id: 'UBOT', bot_id: 'BBOT' } });

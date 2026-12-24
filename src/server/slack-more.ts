@@ -128,7 +128,7 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
   }
 }
 
-const NOT_LINKED_TEXT = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/task 연결 123456` 처럼 입력하면 돼요.';
+const NOT_LINKED_TEXT = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/task 연결 123456` 처럼 입력하면 돼요. (`@taskbot 연결 123456` 도 돼요)';
 
 /** 버튼을 누른 뒤 다시 그리기 */
 export async function redrawMore(ctx: SlackCtx, slackUser: string, kind: string): Promise<Msg | null> {
