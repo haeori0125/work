@@ -69,10 +69,13 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
       const monday = addDays(weekStartOf(today), cmd.offset * 7);
       const [view, goals] = await Promise.all([getWeekView(ctx.db, monday), getWeekGoals(ctx.db, monday)]);
       const name = cmd.offset === 1 ? '다음 주' : cmd.offset === -1 ? '지난주' : '이번 주';
-      const days = Object.entries(view).map(([d, occs]) => ({ label: `*${formatDateLabel(d)}*${d === today ? ' · 오늘' : ''}`, items: mineOnly(cmd, occs) }));
-      const g = mineOnly(cmd, goals);
+      const keep = (xs: typeof goals) => (cmd.left ? xs.filter((o) => o.status !== 'done') : xs);
+      const days = Object.entries(view).map(([d, occs]) => ({ label: `*${formatDateLabel(d)}*${d === today ? ' · 오늘' : ''}`, items: keep(mineOnly(cmd, occs)) }))
+        .filter((d) => !cmd.left || d.items.length);
+      const g = keep(mineOnly(cmd, goals));
       const n = days.reduce((s, d) => s + d.items.length, 0) + g.length;
-      return list(`🗓️ *${name} ${whose(cmd)}할 일 ${n}개* · ${formatDateLabel(monday)} ~ ${formatDateLabel(addDays(monday, 6))}`,
+      if (cmd.left && !n) return { text: `🎉 *${name} ${whose(cmd)}남은 할 일이 없어요*` };
+      return list(`🗓️ *${name} ${whose(cmd)}${cmd.left ? '남은 ' : ''}할 일 ${n}개* · ${formatDateLabel(monday)} ~ ${formatDateLabel(addDays(monday, 6))}`,
         [{ label: `*${name} 기간 업무*`, items: g, when: true }, ...days]);
     }
     case 'day': {

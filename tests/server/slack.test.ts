@@ -487,4 +487,16 @@ describe('slack /task', () => {
     expect(all.filter((x) => x.t !== '최상위권 러셀 기숙').every((x) => x.me)).toBe(true);
     expect(all.filter((x) => x.t === '최상위권 러셀 기숙').some((x) => x.me)).toBe(false);
   });
+
+  it('"이번 주 남은 할 일 전체" shows only unfinished team tasks', async () => {
+    const a = await createTask(db, admin, { title: '끝낸 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    await createTask(db, admin, { title: '남은 회의', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-25', endDate: null, assigneeIds: [admin] });
+    await setStatus(db, member, a, '2026-12-23', 'done', ctx.now);
+    responses = [];
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '이번주 남은 할일 나를 포함한 전체 기준' }), ctx));
+    const shown = JSON.stringify(responses.at(-1)!.body);
+    expect(shown).toContain('남은 회의');
+    expect(shown).not.toContain('끝낸 검수');
+    expect(shown).toContain('남은 할 일 1개');
+  });
 });

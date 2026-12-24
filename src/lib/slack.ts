@@ -28,7 +28,7 @@ export type SlackCommand =
   | { kind: 'done'; query: string }
   | { kind: 'delete'; query: string }
   | { kind: 'team'; days: number }
-  | { kind: 'week'; offset: number; mine: boolean; who?: string }
+  | { kind: 'week'; offset: number; mine: boolean; who?: string; left?: boolean }
   | { kind: 'day'; when: string; mine: boolean; who?: string }
   | { kind: 'overdue'; mine: boolean; who?: string }
   | { kind: 'deadline'; mine: boolean; who?: string }
@@ -63,7 +63,14 @@ export function normalizeAsk(text: string): string {
     .replace(/\s+/g, ' ');
 }
 
+/** "남은 할 일", "안 끝난 거"면 이번 주 목록에서 끝낸 건 빼고 보여 준다 */
 export function parseCommand(text: string): SlackCommand {
+  const c = parseCommand0(text);
+  if (c.kind === 'week' && /남은|남아|안\s*끝난|못\s*끝낸|미완료|아직\s*안/.test(text)) return { ...c, left: true };
+  return c;
+}
+
+function parseCommand0(text: string): SlackCommand {
   const raw = text.trim();
   const t = normalizeAsk(raw);
   // 먼저 보는 말: "오늘 누가 뭐 해" → 팀 / "미완료", "안 끝난 거", "민지 못 끝낸 거"
