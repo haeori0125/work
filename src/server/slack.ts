@@ -106,6 +106,10 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
   const out = ctx.out!;
   const say = (text: string) => out.send({ text });
   if (cmd.kind === 'help') return { reply: ephemeral(HELP_TEXT) };
+  if (cmd.kind === 'chat') {
+    const text = cmd.say === 'thanks' ? '천만에요! 🙂 필요한 거 있으면 또 불러 주세요.' : '안녕하세요! 🙂 `내 업무`, `이번 주 할 일`, `검수 완료` 처럼 말해 주세요. 전체 목록은 `도움말`이에요.';
+    return { reply: null, later: async () => { await out.send({ text }); } };
+  }
   if (cmd.kind === 'link') {
     return {
       reply: null,

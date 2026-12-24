@@ -19,6 +19,7 @@ export type SlackCommand =
   | { kind: 'link'; code: string }
   | { kind: 'unlink' }
   | { kind: 'help' }
+  | { kind: 'chat'; say: 'hi' | 'thanks' }
   | { kind: 'edit'; query: string }
   | { kind: 'mine' }
   | { kind: 'done'; query: string }
@@ -39,6 +40,13 @@ export type SlackCommand =
 /** 띄어쓰기·줄임말을 한 가지로: "이번주"→"이번 주", "금욜"→"금요일", "할일"→"할 일" */
 export function normalizeAsk(text: string): string {
   return text.trim()
+    .replace(/\s*(?:✅|☑️|✔️|✔)\s*$/u, ' 완료')
+    .replace(/[?？!~.]+$/, '')
+    .replace(/했습니다|했어요/g, '했어').replace(/났습니다|났어요/g, '났어').replace(/냈습니다|냈어요/g, '냈어')
+    .replace(/시작합니다|시작할게요/g, '시작할게').replace(/(?:해|해\s*)?주세요|해주실래요|해줄래/g, (m) => (m.startsWith('해') ? '해 줘' : '줘'))
+    .replace(/있나요|있어요|있습니까|있니/g, '있어').replace(/뭐예요|뭔가요|뭐에요/g, '뭐야').replace(/해요$/, '해')
+    .replace(/(^|\s)제가(?=\s|$)/g, '$1내가').replace(/(^|\s)제(?=\s)/g, '$1내').replace(/(^|\s)저(?=\s|$)/g, '$1나').replace(/(^|\s)저는(?=\s)/g, '$1나는')
+    .replace(/다음\s*주\s*말/g, '다음 주').replace(/(?:이번\s*)?주말/g, '이번 주')
     .replace(/이번주|이번\s+주/g, '이번 주').replace(/다음주|담주|차주|다음\s+주/g, '다음 주').replace(/저번\s*주|지난주|지난\s+주/g, '지난 주')
     .replace(/([월화수목금토일])욜/g, '$1요일')
     .replace(/할일/g, '할 일').replace(/뭐해/g, '뭐 해').replace(/뭐있어/g, '뭐 있어').replace(/내할/g, '내 할')
@@ -49,6 +57,12 @@ export function parseCommand(text: string): SlackCommand {
   const raw = text.trim();
   const t = normalizeAsk(raw);
   // 먼저 보는 말: "오늘 누가 뭐 해" → 팀 / "미완료", "안 끝난 거", "민지 못 끝낸 거"
+  if (/^(?:안녕|하이|hi|hello|ㅎㅇ)/i.test(t)) return { kind: 'chat', say: 'hi' };
+  if (/^(?:고마워|고맙|감사|땡큐|thx|thanks|ㄱㅅ|ㄳ)/i.test(t)) return { kind: 'chat', say: 'thanks' };
+  if (/명령어|사용법|도움말|뭐\s*(?:물어볼|물어봐도)|뭘\s*물어|어떤\s*(?:거|걸|말)\s*(?:할|물어|알아)/.test(t)) return { kind: 'help' };
+  // 마감: "오늘 마감", "마감 임박한 거", "곧 마감인 거", "마감 얼마 안 남은 거"
+  const dl = t.match(/^(?:(내|나)\s*)?(?:오늘|이번\s*주|곧|다가오는)?\s*(?:마감|데드라인|기한)\s*(?:임박(?:한)?|인|이|가|얼마\s*안\s*남은|다가오는|언제(?:야)?|뭐(?:야)?|있어|되는)?\s*(?:거|것|업무|일)?\s*(?:뭐\s*있어|뭐야|알려\s*줘|보여\s*줘)?$/);
+  if (dl && !/지난|넘은/.test(t)) return { kind: 'deadline', mine: !!dl[1] };
   const who0 = /나와|나오|출근|강의|현장|근무/.test(t) ? null : t.match(/^(오늘|내일|모레)\s*(?:누가|누구|다들|팀|전체)/);
   if (who0) return { kind: 'team', days: who0[1] === '내일' ? 1 : who0[1] === '모레' ? 2 : 0 };
   const left0 = t.match(/^(?:([가-힣]{2,4})\s*(?:님|씨)?\s*(?:의|가|이|는)?\s*)?(?:미완료|안\s*끝난|못\s*끝낸|아직\s*안\s*(?:한|끝난)|안\s*한)\s*(?:거|것|일|업무)?\s*(?:뭐\s*있어|뭐야|알려\s*(?:줘|주세요)?|있어)?\s*[?？]?$/);
@@ -69,13 +83,13 @@ function parseExtra(t: string): SlackCommand | null {
   if (poss) return { kind: 'person', name: poss[1] };
   if (/뭐|누가|누구|언제|몇/.test(t)) return null;
   // 완료: "검수 끝", "검수 했어", "검수 다 함", "검수 완료 처리해 줘", "검수 체크", "검수 마쳤어"
-  const done = t.match(/^(.+?)\s*(?:을|를|은|는)?\s*(?:끝|했어(?:요)?|했음|다\s*(?:함|했음|했다|끝냄)|완료\s*(?:처리|체크)?\s*(?:해\s*줘|해\s*주세요|해|함)?|체크\s*(?:해\s*줘|해\s*주세요|함)?|마쳤(?:어|어요|음)|끝냈(?:음|다)|끝났(?:음|다))\s*[.!~]*$/);
+  const done = t.match(/^(.+?)\s*(?:을|를|은|는)?\s*(?:끝|했어(?:요)?|했음|다\s*(?:함|했음|했다|끝냄)|완료\s*(?:처리|체크)?\s*(?:해\s*줘|해\s*주세요|해|함)?|체크\s*(?:해\s*줘|해\s*주세요|함)?|마쳤(?:어|어요|음)|끝냈(?:음|다)|끝났(?:음|다)|마무리(?:\s*(?:했어|함|했음|해\s*줘|됐어|완료))?|끝내기|완료\s*할게|끝냈어|끝)\s*[.!~]*$/);
   if (done && done[1].trim()) return { kind: 'done', query: done[1].trim() };
   // 되돌리기: "검수 다시 해야 돼", "검수 아직 안 했어", "검수 미완료로"
-  const undo = t.match(/^(.+?)\s*(?:을|를|은|는)?\s*(?:다시\s*해야\s*(?:돼|해|함)|아직\s*안\s*(?:했어|끝났어)(?:요)?|미완료로(?:\s*바꿔\s*줘)?|안\s*한\s*걸로)\s*[.!~]*$/);
+  const undo = t.match(/^(.+?)\s*(?:을|를|은|는)?\s*(?:다시\s*해야\s*(?:돼|해|함)|아직\s*안\s*(?:했어|끝났어)(?:요)?|미완료로(?:\s*바꿔\s*줘)?|안\s*한\s*걸로|아직(?:이야|이에요|임)?|아직\s*안\s*했어)\s*[.!~]*$/);
   if (undo && undo[1].trim()) return { kind: 'undo', query: undo[1].trim() };
   // 지우기: "검수 없애 줘", "검수 지워 버려"
-  const del = t.match(/^(.+?)\s*(?:을|를)?\s*(?:없애\s*(?:줘|주세요)?|지워\s*버려|삭제해)\s*[.!~]*$/);
+  const del = t.match(/^(.+?)\s*(?:을|를)?\s*(?:없애\s*(?:줘|주세요)?|지워\s*버려|삭제해|빼\s*줘|목록에서\s*빼\s*줘)\s*[.!~]*$/);
   if (del && del[1].trim()) return { kind: 'delete', query: del[1].trim().replace(/^(?:업무|할\s*일|일)$/, '') };
   // 고치기: "검수 수정", "검수 고쳐 줘", "검수 바꿔 줘", "검수 날짜 바꿔 줘"
   const edit = t.match(/^(.+?)\s*(?:을|를)?\s*(?:(?:이름|제목|날짜|마감|내용|담당)\s*)?(?:수정\s*(?:해\s*줘|할래|하기|해)?|고쳐\s*(?:줘|주세요)?|바꿔\s*(?:줘|주세요)?|변경\s*(?:해\s*줘)?)\s*[.!~]*$/);
@@ -118,9 +132,9 @@ function parseCore(t: string): SlackCommand {
   // 아래 목록 질문은 날짜·질문 말을 빼고 남는 게 없을 때만("금요일 회의 자료 만들기"는 등록)
   const rest = t
     .replace(/다음\s*주|담주|차주|지난\s*주|저번\s*주|전주|이번\s*주|금주|주간|this\s*week/gi, ' ')
-    .replace(/[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}(?:\s*일(?!정))?|(?:^|\s)\d{1,2}일(?!정)/g, ' ')
+    .replace(/[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}(?:\s*일(?!정))?|(?:^|\s)\d{1,2}일(?!정)|어제|그저께|그제/g, ' ')
     .replace(/(?:^|\s)(?:내|나|제|저|나의|우리|팀|전체)(?=\s|$|가|는|의)/g, ' ')
-    .replace(/할\s*일|업무|일정|일|거|것|목록|리스트|뭐(?:\s*(?:있어|있지|있나|야|남았어|남았지|해야\s*(?:돼|해)|해(?:요)?|하지))?|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|언제(?:야|예요|지|까지)?|다가오는|좀|은|는|이|가|에|의|요|[?？!.~]/g, ' ')
+    .replace(/할\s*일|업무|일정|일|거|것|목록|리스트|뭐(?:\s*(?:있어|있지|있나|야|남았어|남았지|해야\s*(?:돼|해)|해(?:요)?|하지|했어))?|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|확인(?:\s*해\s*줘)?|어떻게\s*돼|언제(?:야|예요|지|까지)?|다가오는|좀|은|는|이|가|에|의|요|[?？!.~]/g, ' ')
     .trim();
   const ask = (...words: RegExp[]) => words.some((w) => w.test(rest)) && !rest.replace(new RegExp(words.map((w) => w.source).join('|'), 'g'), '').trim();
   // 현장 강의: "이번 주 강의", "다음 주 현장 강의"
@@ -143,15 +157,20 @@ function parseCore(t: string): SlackCommand {
   // 사람 + 기간: "민지 이번 주 할 일", "승하 금요일 업무", "이현은 밀린 거", "민지 마감 임박" (팀원이 아니면 서버에서 등록으로)
   {
     const weekW = /이번\s*주|금주|주간|다음\s*주|담주|차주|지난\s*주|저번\s*주|전주/;
-    const dayW = /[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}(?:\s*일(?!정))?|오늘|내일|모레/;
-    const overW = /밀린|놓친|못\s*한|미룬|마감\s*지난|기한\s*지난/;
+    const dayW = /[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}(?:\s*일(?!정))?|오늘|내일|모레|어제|그저께|그제/;
+    const overW = /밀린|놓친|못\s*한|미룬|마감\s*지난|기한\s*지난|늦은|지연된|지연/;
     const deadW = /마감\s*임박|임박|마감|기한|데드라인/;
     if (weekW.test(t) || dayW.test(t) || overW.test(t) || deadW.test(t)) {
       const left = t
         .replace(new RegExp(`${weekW.source}|${dayW.source}|${overW.source}|${deadW.source}`, 'g'), ' ')
-        .replace(/할\s*일|업무|일정|목록|리스트|남은\s*(?:거|것|일)?|뭐(?:\s*(?:있어|있지|있나|야|남았어|남았지|해야\s*(?:돼|해)|해(?:요)?|하지))?|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|언제(?:야|예요|지|까지)?|다가오는|곧|있어|해야\s*돼|좀|거|것|꺼|[?？!.~]/g, ' ')
+        .replace(/할\s*일|업무|일정|목록|리스트|남은\s*(?:거|것|일)?|뭐(?:\s*(?:있어|있지|있나|야|남았어|남았지|해야\s*(?:돼|해)|해(?:요)?|하지|했어))?|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|확인(?:\s*해\s*줘)?|어떻게\s*돼|언제(?:야|예요|지|까지)?|다가오는|곧|있어|해야\s*돼|좀|거|것|꺼|일|[?？!.~]/g, ' ')
         .replace(/\s+(?:은|는|이|가|의|님|씨|한테)(?=\s|$)/g, ' ')
         .trim();
+      // "나 오늘 뭐 해", "내 내일 할 일" → 내 것만
+      if (/^(?:내|나|내가|나는)$/.test(left)) {
+        if (dayW.test(t)) return { kind: 'day', when: t, mine: true };
+        if (weekW.test(t)) return { kind: 'week', offset: weekOffset, mine: true };
+      }
       const nm = left.match(/^([가-힣A-Za-z]{2,10})$/);
       if (nm && !/^(?:내|나|제|저|나의|우리|팀|전체|오늘|내일|모레|이번|다음|지난|누가|누구|다들|모두)$/.test(nm[1])) {
         const who = nm[1];
@@ -163,18 +182,19 @@ function parseCore(t: string): SlackCommand {
     }
   }
   // 밀린 업무: "지난 업무", "밀린 거", "마감 지난 거", "놓친 일"
-  if (ask(/지난/, /밀린/, /놓친/, /못\s*한/, /미룬/, /마감\s*지난/, /기한\s*지난/) && !/주/.test(t)) return { kind: 'overdue', mine };
+  if (ask(/지난/, /밀린/, /놓친/, /못\s*한/, /미룬/, /마감\s*지난/, /기한\s*지난/, /늦은/, /늦/, /지연된/, /지연/) && !/주/.test(t)) return { kind: 'overdue', mine };
   // 마감 임박: "마감", "곧 마감", "마감 임박", "이번 주 마감"
   if (ask(/마감/, /기한/, /데드라인/, /임박/, /곧/, /다가오는/)) return { kind: 'deadline', mine };
   // 요일·날짜: "금요일 할 일", "다음 주 월요일", "12/26", "12월 26일"
-  if (/[월화수목금토일]요일|\d{1,2}\s*[/.]\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일|(?:^|\s)\d{1,2}일(?!정)/.test(t) && !rest) return { kind: 'day', when: t, mine };
+  if (/[월화수목금토일]요일|\d{1,2}\s*[/.]\s*\d{1,2}|\d{1,2}\s*월\s*\d{1,2}\s*일|(?:^|\s)\d{1,2}일(?!정)|어제|그저께|그제/.test(t) && !rest) return { kind: 'day', when: t, mine };
   // 주: "이번 주 할 일", "다음 주 업무", "지난주 뭐 했어"
   if (/이번\s*주|금주|주간|다음\s*주|담주|차주|지난\s*주|저번\s*주|전주|this\s*week/i.test(t) && !rest) return { kind: 'week', offset: weekOffset, mine };
   // 사람: "민지 할 일", "민지 뭐 남았어", "민지 님 업무" (팀원이 아니면 서버에서 다른 뜻으로)
   const who = t.match(/^([가-힣A-Za-z]{2,10}?)\s*(?:님|씨)?\s*(?:의|이|가|는|한테)?\s*(?:할\s*일|업무|일정|남은\s*(?:거|일|업무)|뭐\s*(?:남았|있|해))/);
-  if (who && !/^(?:내|나|제|저|우리|팀|전체|오늘|내일|모레|남은|이번|다음|지난)$/.test(who[1])) return { kind: 'person', name: who[1] };
+  if (who && /^(?:내가|나는|내|나)$/.test(who[1])) return { kind: 'mine' };
+  if (who && !/^(?:내|나|제|저|우리|팀|전체|오늘|내일|모레|남은|이번|다음|지난|어제|늦은|지연된)$/.test(who[1])) return { kind: 'person', name: who[1] };
   // 목록 보기: "오늘", "팀", "전체" → 팀 전체 / "내 업무", "남은 거 뭐 있어?" 같은 질문 → 내 남은 업무
-  const day = t.match(/^(오늘|내일|모레|팀|전체|today|tomorrow|team)\s*(?:(?:팀|전체)\s*)?(?:할\s*(?:일|거)|업무|일정)?\s*(?:뭐\s*(?:있어|야)?|알려\s*줘|보여\s*줘)?\s*[?？]?$/i);
+  const day = t.match(/^(오늘|내일|모레|팀|전체|today|tomorrow|team)\s*(?:(?:팀|전체)\s*)?(?:할\s*(?:일|거)|업무|일정|일|거|꺼)?\s*(?:확인(?:\s*해\s*줘)?|어떻게\s*돼|뭐가\s*있어)?\s*(?:뭐\s*(?:있어|야)?|알려\s*줘|보여\s*줘)?\s*[?？]?$/i);
   if (day) return { kind: 'team', days: /내일|tomorrow/i.test(day[1]) ? 1 : day[1] === '모레' ? 2 : 0 };
   if (/^(?:내\s*(?:업무|할\s*일)?|남은\s*(?:업무|일|거)?|목록|list|mine)$/i.test(t)
     || /(?:뭐|무엇|뭔|머)\s*(?:있|남|해)|남은|내\s*업무|내\s*할\s*일|할\s*일\s*(?:뭐|알려|보여)|알려\s*줘|보여\s*줘/.test(t)
@@ -199,6 +219,8 @@ export function resolveDay(raw: string, today: string): string | null {
     if (d < addDaysIso(today, -180)) d = `${y + 1}-${d.slice(5)}`; // 연초에 '12/30'이 아니라 내년 1월 같은 경우
     return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(d) ? d : null;
   }
+  if (/그저께|그제/.test(raw)) return addDaysIso(today, -2);
+  if (/어제/.test(raw)) return addDaysIso(today, -1);
   if (/오늘/.test(raw)) return today;
   if (/모레/.test(raw)) return addDaysIso(today, 2);
   if (/내일/.test(raw)) return addDaysIso(today, 1);
