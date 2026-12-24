@@ -60,7 +60,7 @@ Vercel 프로젝트 → **Settings → Environment Variables**에 아래 두 값
 | `CRON_SECRET` | 매일 저녁 알림용. 아무 긴 글자(예: 비밀번호 생성기로 만든 32자)를 직접 정해서 넣어요 |
 | `SLACK_DAILY_CHANNEL` | 아침 9시에 오늘 할 일을 올릴 채널 ID(`C`로 시작). 슬랙에서 채널 이름을 누르면 맨 아래에 있어요 |
 | `GEMINI_API_KEY` (선택) | `/task` 뒤 자유로운 말을 Gemini로 알아듣기. aistudio.google.com → Get API key. 없거나 막히면 정해진 말 방식 |
-| `GEMINI_MODEL` (선택) | 쓸 Gemini 모델 이름. 기본 `gemini-flash-latest` |
+| `GEMINI_MODEL` (선택) | 쓸 Gemini 모델 이름. 기본 `gemini-flash-lite-latest`(빠른 모델) |
 | `SITE_URL` (선택) | 사이트 주소. 비우면 들어온 요청 주소를 씁니다 |
 
 ## 3. 사람마다 계정 연결 (한 사람당 한 번)

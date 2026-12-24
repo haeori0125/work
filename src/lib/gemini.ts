@@ -74,7 +74,7 @@ export function readIntent(raw: string): AiIntent | null {
 export function geminiFromEnv(fetcher: typeof fetch = fetch): Interpreter | null {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) return null;
-  const model = process.env.GEMINI_MODEL?.trim() || 'gemini-flash-latest';
+  const model = process.env.GEMINI_MODEL?.trim() || 'gemini-flash-lite-latest';
   return async (text, ctx) => {
     try {
       const res = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
