@@ -288,9 +288,10 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   // 슬랙 앱에 주소를 처음 넣을 때 확인용
   if (body.type === 'url_verification') return { reply: { challenge: body.challenge } };
   const e = body.event;
-  // 채널·스레드에서 @Team Task 로 부르면: /task 와 똑같이 알아듣고 그 스레드에 답한다(스레드에서는 / 명령어를 못 써서)
+  if (body.type === 'event_callback') console.log(`[slack event] ${e?.type ?? '?'}${e?.channel_type ? ` · ${e.channel_type}` : ''}${e?.bot_id ? ' · 봇이 쓴 글(무시)' : ''}`);
+  // 채널·스레드에서 봇을 @ 로 부르면: /task 와 똑같이 알아듣고 그 스레드에 답한다(스레드에서는 / 명령어를 못 써서)
   if (body.type === 'event_callback' && e?.type === 'app_mention' && e.user && e.channel && !e.bot_id) {
-    return onMention({ channel: e.channel, user: e.user, text: (e.text ?? '').replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: e.thread_ts ?? e.ts ?? '' }, ctx);
+    return onMention({ bot: (e.text ?? '').match(/<@([A-Z0-9]+)>/)?.[1] ?? '', channel: e.channel, user: e.user, text: (e.text ?? '').replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: e.thread_ts ?? e.ts ?? '' }, ctx);
   }
   // 봇 DM에 사람이 쓴 글만(봇이 보낸 글·수정·삭제 알림은 무시)
   if (body.type !== 'event_callback' || e?.type !== 'message' || e.channel_type !== 'im' || e.bot_id || e.subtype || !e.user || !e.channel) return { reply: null };
@@ -325,15 +326,19 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   };
 }
 
-function onMention(m: { channel: string; user: string; text: string; thread: string }, ctx: SlackCtx): Handled {
+function onMention(m: { bot: string; channel: string; user: string; text: string; thread: string }, ctx: SlackCtx): Handled {
   const cmd = parseCommand(m.text);
   const form = new URLSearchParams({ user_id: m.user, channel_id: m.channel, text: m.text });
   ctx.out = {
     start: async () => {},
-    send: async (msg) => { await ctx.slack.call('chat.postMessage', { channel: m.channel, thread_ts: m.thread, ...msg }); },
+    send: async (msg) => {
+      const r = await ctx.slack.call('chat.postMessage', { channel: m.channel, thread_ts: m.thread, ...msg });
+      if (!r.ok) console.warn(`[slack mention] 답을 못 올렸어요: ${r.error} (채널 ${m.channel}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 이 채널에 초대해 주세요' : ''})`);
+      else console.log('[slack mention] 답했어요');
+    },
     opened: async () => {},
   };
-  if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT.replace(/`\/task /g, '`@Team Task ') }); } };
+  if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT.replace(/`\/task ([^`]*)`/g, m.bot ? `<@${m.bot}> \`$1\`` : '`$1`') }); } };
   const h = commandInner(form, cmd, ctx);
   return { reply: null, later: h.later ?? (async () => { await ctx.out!.send({ text: (h.reply as { text?: string } | null)?.text ?? HELP_TEXT }); }) };
 }
@@ -468,7 +473,7 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
     let posted = channel ? await ctx.slack.call('chat.postMessage', { channel, ...msg }) : { ok: false, error: 'no_channel' };
     if (!posted.ok) {
       posted = await ctx.slack.call('chat.postMessage', { channel: slackUser, ...msg });
-      if (posted.ok && channel) await ctx.slack.call('chat.postMessage', { channel: slackUser, text: '채널에 올리지 못해서 여기로 보냈어요. 비공개 채널이면 `/invite @Team Task` 로 봇을 초대해 주세요.' });
+      if (posted.ok && channel) await ctx.slack.call('chat.postMessage', { channel: slackUser, text: '채널에 올리지 못해서 여기로 보냈어요. 비공개 채널이면 그 채널에서 `/invite` 로 봇을 초대해 주세요.' });
     }
     const inChannel = posted.ok && posted.channel !== slackUser;
     if (posted.ok && typeof posted.channel === 'string' && typeof posted.ts === 'string') {
