@@ -314,24 +314,24 @@ export function buildTaskList(opts: {
     const who = x.who ? ` · ${x.who.length ? x.who.map(name).join(', ') : '담당 없음'}` : '';
     return `${t}${x.due ? ' *(마감)*' : ''}${x.when ? ` · ${x.when}` : ''}${x.parts ? ` · 파트 ${x.parts}개` : ''}${who}`;
   };
-  const button = (x: ListItem) => (x.parts
-    ? { type: 'button', text: { type: 'plain_text', text: '열기' }, url: opts.siteUrl, action_id: 'task_open' }
+  // 버튼은 목록 바로 아래 왼쪽에, 업무 이름을 적어서 모은다(줄 옆 버튼은 슬랙이 오른쪽 끝에 놓아 누르기 힘들다).
+  // 한 칸 안에서 action_id 가 겹치면 안 돼서 뒤에 번호를 붙인다(받는 쪽은 앞부분으로 구분)
+  const short = (x: ListItem) => `${x.title}${x.when && !x.done ? ` ${x.when}` : ''}`.slice(0, 60);
+  const button = (x: ListItem, i: number) => (x.parts
+    ? { type: 'button', text: { type: 'plain_text', text: `🔗 ${short(x)} (파트)` }, url: opts.siteUrl, action_id: `task_open:${i}` }
     : x.done
-      ? { type: 'button', text: { type: 'plain_text', text: '되돌리기' }, action_id: 'occ_undo', value: `${opts.kind}|${x.taskId}|${x.key}` }
-      : { type: 'button', style: 'primary', text: { type: 'plain_text', text: '완료' }, action_id: 'occ_done', value: `${opts.kind}|${x.taskId}|${x.key}` });
+      ? { type: 'button', text: { type: 'plain_text', text: `↩ ${short(x)} 되돌리기` }, action_id: `occ_undo:${i}`, value: `${opts.kind}|${x.taskId}|${x.key}` }
+      : { type: 'button', style: 'primary', text: { type: 'plain_text', text: `✓ ${short(x)}` }, action_id: `occ_done:${i}`, value: `${opts.kind}|${x.taskId}|${x.key}` });
   const groups = opts.groups.filter((g) => g.items.length);
-  // 칸 수(슬랙 50개 제한): 머리 1 + 묶음마다 제목·구분선 + 아래 버튼 1
-  let room = MAX_BLOCKS - 2 - groups.length * 2;
   const blocks: Record<string, unknown>[] = [{ type: 'section', text: { type: 'mrkdwn', text: opts.head } }];
+  let n = 0;
   groups.forEach((g, gi) => {
     if (gi) blocks.push({ type: 'divider' });
-    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: g.label } });
-    const withButtons = g.items.slice(0, Math.max(0, room - 1));
-    const rest = g.items.slice(withButtons.length);
-    room -= withButtons.length;
-    for (const x of withButtons) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: line(x).slice(0, 2900) }, accessory: button(x) });
-    // 넘치는 줄은 버튼 없이 글자로만
-    if (rest.length) { blocks.push(...chunk(rest.map(line).join('\n'), 2900).slice(0, 1).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } }))); room -= 1; }
+    blocks.push(...chunk(`${g.label}\n${g.items.map(line).join('\n')}`, 2900).slice(0, 3).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })));
+    // 버튼 줄(한 줄에 25개까지, 메시지 전체 칸 수 50개 제한 안에서)
+    for (let i = 0; i < g.items.length && blocks.length < MAX_BLOCKS - 3; i += 25) {
+      blocks.push({ type: 'actions', elements: g.items.slice(i, i + 25).map((x) => button(x, n++)) });
+    }
   });
   blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Team Task 열기' }, url: opts.siteUrl, action_id: 'task_open' }] });
   return { text: opts.text, blocks };

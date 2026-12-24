@@ -213,24 +213,26 @@ describe('slack /task', () => {
   it('list buttons in the morning post and evening DM finish that occurrence and redraw the list', async () => {
     const id = await createTask(db, admin, { title: '오늘 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
     await sendMorningPost(ctx, 'CGEN');
-    type B = { text?: { text: string }; accessory?: { action_id: string; value?: string } };
-    const btn = (calls[0].body as { blocks: B[] }).blocks.find((b) => b.accessory)!.accessory!;
-    expect([btn.action_id, btn.value]).toEqual(['occ_done', `m|${id}|2026-12-23`]);
+    type E = { action_id: string; value?: string; text: { text: string } };
+    type B = { type: string; text?: { text: string }; elements?: E[] };
+    // 버튼은 목록 아래 왼쪽 줄에, 업무 이름과 함께
+    const firstButton = (blocks: B[]) => blocks.find((b) => b.type === 'actions' && b.elements?.some((e) => e.value))!.elements!.find((e) => e.value)!;
+    const btn = firstButton((calls[0].body as { blocks: B[] }).blocks);
+    expect([btn.action_id, btn.value, btn.text.text]).toEqual(['occ_done:0', `m|${id}|2026-12-23`, '✓ 오늘 검수']);
     const press = (action_id: string, value: string, user = 'UMEM') =>
       run(onInteraction({ type: 'block_actions', user: { id: user }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id, value }] } as never, ctx));
     await press('occ_done', btn.value!);
     expect((await getOneOffOccurrence(db, id))?.status).toBe('done');
     const redrawn = responses.at(-1)!.body as { replace_original: boolean; blocks: B[] };
     expect(redrawn.replace_original).toBe(true);
-    const row = redrawn.blocks.find((b) => b.accessory)!;
-    expect(row.text!.text).toContain('✅ ~오늘 검수~');
-    expect(row.accessory!.action_id).toBe('occ_undo');
+    expect(redrawn.blocks.map((b) => b.text?.text ?? '').join('\n')).toContain('✅ ~오늘 검수~');
+    expect(firstButton(redrawn.blocks).action_id).toBe('occ_undo:0');
     await press('occ_undo', btn.value!);
     expect((await getOneOffOccurrence(db, id))?.status).toBe('todo');
     // 저녁 DM: 끝내면 목록에서 빠지고, 다 끝내면 축하 문구
     calls = [];
     await sendDailyDigest(ctx);
-    const dm = (calls[0].body as { blocks: B[] }).blocks.find((b) => b.accessory)!.accessory!;
+    const dm = firstButton((calls[0].body as { blocks: B[] }).blocks);
     expect(dm.value).toBe(`d|${id}|2026-12-23`);
     await press('occ_done', dm.value!);
     const after = responses.at(-1)!.body as { blocks: B[] };

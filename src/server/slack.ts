@@ -341,9 +341,9 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
         },
       };
     }
-    if (act && (act.action_id === 'occ_done' || act.action_id === 'occ_undo') && act.value) {
+    if (act && /^occ_(done|undo)(:|$)/.test(act.action_id) && act.value) {
       const value = act.value;
-      return { reply: null, later: () => toggleListItem(p, value, act.action_id === 'occ_done', ctx) };
+      return { reply: null, later: () => toggleListItem(p, value, act.action_id.startsWith('occ_done'), ctx) };
     }
     if (act && (act.action_id === 'task_done' || act.action_id === 'task_undo')) {
       return { reply: null, later: () => toggleDone(p, Number(act.value), act.action_id === 'task_done', ctx) };
