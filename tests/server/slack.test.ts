@@ -472,6 +472,7 @@ describe('slack /task', () => {
   it('adds me to every branch but one over a date range ("최러기" = 최상위권 러셀 기숙)', async () => {
     await createLecture(db, { title: '최상위권 러셀 기숙', weekday: 3, slot: 'eve', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
     await createLecture(db, { title: '대치점', weekday: 5, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    await createLecture(db, { title: '러셀 대치(고3)+', weekday: 4, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now); // 괄호·기호가 있는 이름도
     responses = [];
     await run(onCommand(cmd({ user_id: 'UADMIN', text: '12/31-1/15일의 최러기를 뺀 모든 지점의 출근에 나를 넣어줘' }), ctx));
     const m = responses.at(-1)!.body as { blocks: { elements?: { action_id: string; value: string }[] }[] };

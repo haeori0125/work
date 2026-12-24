@@ -277,7 +277,7 @@ export async function planOnsite(ctx: SlackCtx, user: User, text0: string, colle
   const excluded: string[] = [];
   for (const x of titles) {
     for (const k of keyOf(x)) {
-      const m = new RegExp(`${k.split('').join('\\s*')}\\s*(?:지점|점)?\\s*(?:을|를|은|는|만)?\\s*(?:뺀|빼고|제외한|제외하고|말고|빼면)`).exec(text);
+      const m = new RegExp(`${k.split('').map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*')}\\s*(?:지점|점)?\\s*(?:을|를|은|는|만)?\\s*(?:뺀|빼고|제외한|제외하고|말고|빼면)`).exec(text);
       if (m) { excluded.push(x); text = text.replace(m[0], ' '); break; }
     }
   }

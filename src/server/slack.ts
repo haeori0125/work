@@ -428,8 +428,16 @@ function onMention(m: { bot: string; channel: string; user: string; text: string
       opened: async () => {},
     };
   }
-  const h = commandInner(form, cmd, ctx);
-  return { reply: null, later: h.later ?? (async () => { await ctx.out!.send({ text: (h.reply as { text?: string } | null)?.text ?? HELP_TEXT }); }) };
+  let h: Handled;
+  try { h = commandInner(form, cmd, ctx); } catch (e) { h = { reply: ephemeral(errText(e)) }; }
+  const inner = h.later ?? (async () => { await ctx.out!.send({ text: (h.reply as { text?: string } | null)?.text ?? HELP_TEXT }); });
+  // 어디서 멈춰도 답이 없으면 안 되니, 오류는 그 스레드에 알리고 기록에 남긴다
+  return { reply: null, later: async () => {
+    try { await inner(); } catch (e) {
+      console.error('[slack mention] 처리하다 멈췄어요:', e instanceof Error ? e.stack ?? e.message : e);
+      await ctx.out!.send({ text: `⚠️ 처리하다 문제가 생겼어요: ${e instanceof Error ? e.message : String(e)}` }).catch(() => {});
+    }
+  } };
 }
 
 // ── 등록 창 제출 · 버튼 ───────────────────────────────────
