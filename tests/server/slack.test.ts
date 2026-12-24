@@ -17,7 +17,7 @@ let calls: Call[]; let responses: { url: string; body: Record<string, unknown> }
 let ctx: SlackCtx;
 // 기본은 '/task 질문 글을 채널에 못 올리는 곳'(나에게만 답) — 스레드 답은 따로 확인
 let threads = false;
-const isQuestion = (method: string, body: Record<string, unknown>) => method === 'chat.postMessage' && !body.thread_ts && String(body.text).startsWith('/task ');
+const isQuestion = (method: string, body: Record<string, unknown>) => method === 'chat.postMessage' && !body.thread_ts && String(body.text).startsWith('/taskbot ');
 
 const fake = (overrides: Record<string, Record<string, unknown>> = {}): SlackClient => ({
   call: async (method, body) => {

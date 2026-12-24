@@ -14,7 +14,7 @@ export function verifySlackSignature(secret: string, timestamp: string | null, b
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** `/task 글자` 를 무엇을 하라는 건지로 */
+/** `/taskbot 글자` 를 무엇을 하라는 건지로 */
 export type SlackCommand =
   | { kind: 'link'; code: string }
   | { kind: 'unlink' }
@@ -307,16 +307,16 @@ export const DM_HELP_TEXT = [
   '• *검수 완료* · *검수 끝났어* → 그 업무를 완료로 (여러 개면 골라요)',
   '• *연결 123456* → Team Task 계정 연결 (설정 → 슬랙 연결에서 코드 받기)',
   '• *해제* → 슬랙 연결 끊기',
-  '업무 등록·수정은 채널에서 `/task 할 일`, `/task 수정` 으로 해 주세요.',
+  '업무 등록·수정은 채널에서 `/taskbot 할 일`, `/taskbot 수정` 으로 해 주세요.',
 ].join('\n');
 
 export const HELP_TEXT = [
   '*이렇게 말해 보세요* (편하게 써도 알아들어요)',
-  '• 보기: `/task 내 업무` `/task 이번 주` `/task 금요일` `/task 민지 할 일` `/task 밀린 업무`',
-  '• 출근: `/task 내 출근` `/task 1/2 근무자` `/task 목요일 강남 민지 대신 승하`',
-  '• 처리: `/task 검수 완료` `/task 1/2 업무에서 이현은 빼 줘`',
-  '• 등록·수정·삭제: `/task 금요일까지 검수` `/task 수정 검수` `/task 삭제 검수`',
-  '• 처음 한 번: `/task 연결 123456` (코드는 사이트 설정 → 슬랙 연결)',
+  '• 보기: `/taskbot 내 업무` `/taskbot 이번 주` `/taskbot 금요일` `/taskbot 민지 할 일` `/taskbot 밀린 업무`',
+  '• 출근: `/taskbot 내 출근` `/taskbot 1/2 근무자` `/taskbot 목요일 강남 민지 대신 승하`',
+  '• 처리: `/taskbot 검수 완료` `/taskbot 1/2 업무에서 이현은 빼 줘`',
+  '• 등록·수정·삭제: `/taskbot 금요일까지 검수` `/taskbot 수정 검수` `/taskbot 삭제 검수`',
+  '• 처음 한 번: `/taskbot 연결 123456` (코드는 사이트 설정 → 슬랙 연결)',
 ].join('\n');
 
 /**
@@ -407,7 +407,7 @@ export function buildTaskModal(opts: {
   };
 }
 
-/** `/task 수정`: 고칠 업무 고르기 창. 고르면 바로 수정 창으로 바뀐다 */
+/** `/taskbot 수정`: 고칠 업무 고르기 창. 고르면 바로 수정 창으로 바뀐다 */
 export function buildPickModal(items: { id: number; label: string }[], meta: { channel: string; mode?: 'edit' | 'delete' }) {
   const del = meta.mode === 'delete';
   return {
@@ -416,8 +416,8 @@ export function buildPickModal(items: { id: number; label: string }[], meta: { c
     close: { type: 'plain_text', text: '취소' },
     blocks: [
       { type: 'context', elements: [{ type: 'mrkdwn', text: del
-        ? '고르면 지울지 한 번 더 물어봐요. `/task 삭제 단어` 로 찾을 수도 있어요.'
-        : '반복 없는 업무만 보여요. 반복 업무는 Team Task에서 고쳐 주세요. `/task 수정 단어` 로 찾을 수도 있어요.' }] },
+        ? '고르면 지울지 한 번 더 물어봐요. `/taskbot 삭제 단어` 로 찾을 수도 있어요.'
+        : '반복 없는 업무만 보여요. 반복 업무는 Team Task에서 고쳐 주세요. `/taskbot 수정 단어` 로 찾을 수도 있어요.' }] },
       {
         type: 'actions', block_id: 'pick',
         elements: [{

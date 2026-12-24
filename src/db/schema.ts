@@ -10,12 +10,12 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   role: text('role', { enum: ['member', 'admin'] }).notNull().default('member'),
   status: text('status', { enum: ['pending', 'active', 'disabled'] }).notNull().default('pending'),
-  /** 연결된 슬랙 계정(U로 시작하는 id). /task 를 쓴 사람이 누구인지 찾는다 */
+  /** 연결된 슬랙 계정(U로 시작하는 id). /taskbot 를 쓴 사람이 누구인지 찾는다 */
   slackUserId: text('slack_user_id').unique(),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
-/** 슬랙 연결용 일회용 코드: 설정에서 받아 슬랙에 `/task 연결 코드` 로 입력 */
+/** 슬랙 연결용 일회용 코드: 설정에서 받아 슬랙에 `/taskbot 연결 코드` 로 입력 */
 export const slackLinkCodes = pgTable('slack_link_codes', {
   code: text('code').primaryKey(),
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

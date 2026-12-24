@@ -1,4 +1,4 @@
-// 슬랙 계정 ↔ Team Task 계정 연결. 설정에서 6자리 코드를 받아 슬랙에 `/task 연결 코드` 로 입력한다.
+// 슬랙 계정 ↔ Team Task 계정 연결. 설정에서 6자리 코드를 받아 슬랙에 `/taskbot 연결 코드` 로 입력한다.
 import { randomInt } from 'node:crypto';
 import { and, eq, gt, lt } from 'drizzle-orm';
 import { slackLinkCodes, users } from '@/db/schema';

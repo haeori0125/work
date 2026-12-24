@@ -1,4 +1,4 @@
-// 슬랙에서 온 요청 처리: /task 명령어, 등록 창 제출, 메시지의 완료 버튼.
+// 슬랙에서 온 요청 처리: /taskbot 명령어, 등록 창 제출, 메시지의 완료 버튼.
 // 슬랙은 3초 안에 답을 받아야 해서, 바로 답할 것(reply)과 답한 뒤 할 일(later)을 나눠 돌려준다.
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { taskAssignees, taskParts, tasks, users } from '@/db/schema';
@@ -24,13 +24,13 @@ export type SlackClient = {
   /** 명령어·버튼이 준 response_url로 답장 */
   respond: (url: string, body: Json) => Promise<void>;
 };
-/** /task 답을 어디로 보낼지: 채널에 질문을 올리고 그 스레드에 답(모두에게 보임), 안 되면 나에게만 */
+/** /taskbot 답을 어디로 보낼지: 채널에 질문을 올리고 그 스레드에 답(모두에게 보임), 안 되면 나에게만 */
 export type Out = { start(): Promise<void>; send(msg: Record<string, unknown>): Promise<void>; opened(): Promise<void> };
 export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string; interpret?: Interpreter | null; responseUrl?: string; out?: Out };
 export type Handled = { reply: Json | null; later?: () => Promise<void> };
 
 const ephemeral = (text: string) => ({ response_type: 'ephemeral', text });
-const NOT_LINKED = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/task 연결 123456` 처럼 입력하면 돼요. (`@taskbot 연결 123456` 도 돼요)';
+const NOT_LINKED = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/taskbot 연결 123456` 처럼 입력하면 돼요. (`@taskbot 연결 123456` 도 돼요)';
 
 function errText(e: unknown): string {
   if (e instanceof AppError) { console.warn('[slack]', e.code, e.message); return e.message; }
@@ -38,7 +38,7 @@ function errText(e: unknown): string {
   return '처리하지 못했어요. 잠시 뒤 다시 해 주세요.';
 }
 
-// ── /task 명령어 ──────────────────────────────────────────
+// ── /taskbot 명령어 ──────────────────────────────────────────
 export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
   ctx.responseUrl = form.get('response_url') ?? '';
   const cmd = parseCommand(form.get('text') ?? '');
@@ -72,9 +72,9 @@ function threadOut(ctx: SlackCtx, form: URLSearchParams, thinking: boolean): Out
   const fallback = privateOut(ctx);
   let ts: string | null = null, answered = false;
   const question = (loading: boolean) => ({
-    text: `/task ${text}`,
+    text: `${form.get('command') || '/taskbot'} ${text}`,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `💬 <@${user}>  \`/task ${plain(text).slice(0, 2800)}\`` } },
+      { type: 'section', text: { type: 'mrkdwn', text: `💬 <@${user}>  \`${form.get('command') || '/taskbot'} ${plain(text).slice(0, 2800)}\`` } },
       ...(loading ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: thinking ? '🤖 알아듣는 중이에요…' : '⏳ 확인하는 중이에요…' }] }] : []),
     ],
   });
@@ -208,8 +208,8 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
           await out.send({
             text: '잘 못 알아들었어요',
             blocks: [
-              { type: 'section', text: { type: 'mrkdwn', text: `🤔 *“${plain(cmd.title).slice(0, 80)}”* 은(는) 잘 못 알아들었어요.\n이렇게 물어보면 알아들어요: \`/task 내 업무\` · \`/task 이번 주 할 일\` · \`/task 민지 할 일\` · \`/task 검수 완료\` · \`/task 금요일 출근\`` } },
-              { type: 'context', elements: [{ type: 'mrkdwn', text: '할 일로 등록하려던 거면 아래 버튼을 눌러 주세요. 전체 목록은 `/task 도움말`이에요.' }] },
+              { type: 'section', text: { type: 'mrkdwn', text: `🤔 *“${plain(cmd.title).slice(0, 80)}”* 은(는) 잘 못 알아들었어요.\n이렇게 물어보면 알아들어요: \`/taskbot 내 업무\` · \`/taskbot 이번 주 할 일\` · \`/taskbot 민지 할 일\` · \`/taskbot 검수 완료\` · \`/taskbot 금요일 출근\`` } },
+              { type: 'context', elements: [{ type: 'mrkdwn', text: '할 일로 등록하려던 거면 아래 버튼을 눌러 주세요. 전체 목록은 `/taskbot 도움말`이에요.' }] },
               { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: '이 말로 업무 등록' }, action_id: 'open_create', value: value.slice(0, 2000) }] },
             ],
           });
@@ -221,7 +221,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
           aiTried = r.ok;
           if (!r.ok) {
             await say(r.reason === 'blocked'
-              ? '⚠️ Gemini 무료 한도에 막혀서 정해진 말 방식으로 처리했어요. (`/task 도움말` 에 쓸 수 있는 말이 있어요)'
+              ? '⚠️ Gemini 무료 한도에 막혀서 정해진 말 방식으로 처리했어요. (`/taskbot 도움말` 에 쓸 수 있는 말이 있어요)'
               : '⚠️ Gemini가 응답하지 않아서 정해진 말 방식으로 처리했어요.');
           } else {
             const ai = r.value;
@@ -323,7 +323,7 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   if (body.type === 'url_verification') return { reply: { challenge: body.challenge } };
   const e = body.event;
   if (body.type === 'event_callback') console.log(`[slack event] ${e?.type ?? '?'}${e?.channel_type ? ` · ${e.channel_type}` : ''}${e?.bot_id ? ' · 봇이 쓴 글(무시)' : ''}`);
-  // 채널·스레드에서 봇을 @ 로 부르면: /task 와 똑같이 알아듣고 그 스레드에 답한다(스레드에서는 / 명령어를 못 써서)
+  // 채널·스레드에서 봇을 @ 로 부르면: /taskbot 와 똑같이 알아듣고 그 스레드에 답한다(스레드에서는 / 명령어를 못 써서)
   if (body.type === 'event_callback' && e?.type === 'app_mention' && e.user && e.channel && !e.bot_id) {
     return onMention({ bot: (e.text ?? '').match(/<@([A-Z0-9]+)>/)?.[1] ?? '', channel: e.channel, user: e.user, text: (e.text ?? '').replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: e.thread_ts ?? e.ts ?? '' }, ctx);
   }
@@ -386,9 +386,9 @@ async function botIds(ctx: SlackCtx): Promise<{ userId: string; botId: string }>
   return ids;
 }
 
-/** "`/task 내 업무`" → "@봇 `내 업무`" (연결은 / 명령어로만 안내) */
+/** "`/taskbot 내 업무`" → "@봇 `내 업무`" (연결은 / 명령어로만 안내) */
 function asMention(text: string, bot: string): string {
-  return text.replace(/`\/task ([^`]*)`/g, (_all, rest: string) => (bot ? `<@${bot}> \`${rest}\`` : `\`${rest}\``));
+  return text.replace(/`\/taskbot ([^`]*)`/g, (_all, rest: string) => (bot ? `<@${bot}> \`${rest}\`` : `\`${rest}\``));
 }
 
 /** 멘션에서는 창을 바로 못 열어서, 누르면 열리는 버튼 */
@@ -408,7 +408,7 @@ function onMention(m: { bot: string; channel: string; user: string; text: string
   ctx.out = {
     start: async () => {},
     send: async (msg) => {
-      // 스레드에서는 / 명령어를 못 쓰니 안내 글의 `/task …` 를 @봇 … 으로
+      // 스레드에서는 / 명령어를 못 쓰니 안내 글의 `/taskbot …` 를 @봇 … 으로
       msg = JSON.parse(asMention(JSON.stringify(msg), m.bot)) as typeof msg;
       const r = await ctx.slack.call('chat.postMessage', { channel: m.channel, thread_ts: m.thread, ...msg });
       if (!r.ok) console.warn(`[slack mention] 답을 못 올렸어요: ${r.error} (채널 ${m.channel}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 이 채널에 초대해 주세요' : ''})`);
@@ -509,7 +509,7 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
   if (p.type === 'block_actions') {
     const act = p.actions?.[0];
     if (act && act.action_id === 'open_view' && act.value) {
-      // 멘션으로 부른 수정·삭제: 버튼을 누르면(창을 열 수 있는 순간) /task 와 같은 흐름
+      // 멘션으로 부른 수정·삭제: 버튼을 누르면(창을 열 수 있는 순간) /taskbot 와 같은 흐름
       const v = JSON.parse(act.value) as { kind: 'edit' | 'delete'; query: string; channel: string };
       const form = new URLSearchParams({ user_id: p.user.id, channel_id: v.channel, trigger_id: p.trigger_id ?? '', text: '' });
       ctx.out = {
@@ -714,7 +714,7 @@ async function deletableTasks(db: Db, query: string): Promise<{ id: number; titl
     .map((r) => ({ id: r.id, title: r.title, label: `${formatDateLabel(r.due ?? r.start)}${r.repeat !== 'none' ? ' ↻반복' : ''} ${r.title}` }));
 }
 
-/** /task 삭제: 관리자만. 하나만 찾아지면 바로 확인 창, 아니면 고르기 창 */
+/** /taskbot 삭제: 관리자만. 하나만 찾아지면 바로 확인 창, 아니면 고르기 창 */
 async function openDelete(ctx: SlackCtx, slackUser: string, query: string, channel: string, trigger: string | null, say: (t: string) => Promise<unknown>) {
   try {
     const user = await findUserBySlack(ctx.db, slackUser);

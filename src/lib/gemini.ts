@@ -1,4 +1,4 @@
-// /task 뒤에 쓴 자유로운 말을 Gemini(무료 요금제)로 알아듣기.
+// /taskbot 뒤에 쓴 자유로운 말을 Gemini(무료 요금제)로 알아듣기.
 // 막히거나(한도 초과) 오류가 나면 { ok: false } 를 돌려주고, 부르는 쪽이 정해진 말 방식으로 넘어간다.
 import { formatDateLabel } from './time';
 

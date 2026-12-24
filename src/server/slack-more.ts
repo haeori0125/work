@@ -77,7 +77,7 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
     }
     case 'day': {
       const date = resolveDay(cmd.when, today);
-      if (!date) return { text: `'${cmd.when}' 이 언제인지 모르겠어요. \`/task 금요일\`, \`/task 12/26\` 처럼 써 주세요.` };
+      if (!date) return { text: `'${cmd.when}' 이 언제인지 모르겠어요. \`/taskbot 금요일\`, \`/taskbot 12/26\` 처럼 써 주세요.` };
       const occs = mineOnly(cmd, await getTodayOccurrences(ctx.db, date));
       return list(`📅 *${formatDateLabel(date)} ${whose(cmd)}할 일 ${occs.length}개*`, [{ label: '*할 일*', items: occs }]);
     }
@@ -145,7 +145,7 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
   }
 }
 
-const NOT_LINKED_TEXT = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/task 연결 123456` 처럼 입력하면 돼요. (`@taskbot 연결 123456` 도 돼요)';
+const NOT_LINKED_TEXT = '먼저 Team Task 계정과 연결해 주세요. Team Task → 설정 → *슬랙 연결*에서 코드를 받아 `/taskbot 연결 123456` 처럼 입력하면 돼요. (`@taskbot 연결 123456` 도 돼요)';
 
 /** 버튼을 누른 뒤 다시 그리기 */
 export async function redrawMore(ctx: SlackCtx, slackUser: string, kind: string): Promise<Msg | null> {
@@ -230,7 +230,7 @@ async function lectureList(ctx: SlackCtx, offset: number, personId: number | nul
     blocks: [
       { type: 'section', text: { type: 'mrkdwn', text: `🏫 *${name}* · ${formatDateLabel(monday)} ~ ${formatDateLabel(addDays(monday, 6))}` } },
       { type: 'section', text: { type: 'mrkdwn', text: body.slice(0, 2900) } },
-      { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `/task 수요일 강남 민지 대신 승하` · `/task 이번 주 출근 나 빼 줘` 처럼 써 주세요.' }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `/taskbot 수요일 강남 민지 대신 승하` · `/taskbot 이번 주 출근 나 빼 줘` 처럼 써 주세요.' }] },
     ],
   };
 }
@@ -310,7 +310,7 @@ export async function planOnsite(ctx: SlackCtx, user: User, text0: string, colle
 
   let off: typeof people[number] | undefined, on: typeof people[number] | undefined;
   if (swap) {
-    if (people.length < 2) return { text: '누구에서 누구로 바꿀지 두 사람을 말해 주세요. 예: `/task 수요일 강남 민지 대신 승하`' };
+    if (people.length < 2) return { text: '누구에서 누구로 바꿀지 두 사람을 말해 주세요. 예: `/taskbot 수요일 강남 민지 대신 승하`' };
     // "A 대신 B": A가 빠지고 B가 나온다 / "A에서 B로", "A를 B로": A가 빠진다 / "B가 A 대신": '대신' 바로 앞 사람이 빠진다
     const k = text.search(/대신/);
     if (k >= 0) {
@@ -348,14 +348,14 @@ export async function planOnsite(ctx: SlackCtx, user: User, text0: string, colle
       }
     }
   }
-  if (add && !pickedTitles.length && !wds.length && !exact && !range) return { text: '어느 강의에 넣을지 지점이나 요일을 같이 말해 주세요. 예: `/task 목요일 대치 나 추가`' };
+  if (add && !pickedTitles.length && !wds.length && !exact && !range) return { text: '어느 강의에 넣을지 지점이나 요일을 같이 말해 주세요. 예: `/taskbot 목요일 대치 나 추가`' };
   if (!views.length && exact && !days.some((d) => d.lectures.length)) return { text: `${formatDateLabel(exact)}에는 현장 강의가 없어요.` };
   if (!views.length && exact) {
     const here = days.flatMap((d) => d.lectures).map(lectureLine).join('\n');
     return { text: `${formatDateLabel(exact)} 출근에서 바꿀 게 없어요. 그날 출근은 이래요.\n${here}${skipped.length ? `\n${skipped.join('\n')}` : ''}` };
   }
   if (!views.length) {
-    return { text: `바꿀 출근을 찾지 못했어요.${skipped.length ? `\n${skipped.join('\n')}` : ''}\n채널 입력창에 \`/task ${offset ? '다음 주' : '이번 주'} 출근\` 을 쓰면 일정을 볼 수 있어요.` };
+    return { text: `바꿀 출근을 찾지 못했어요.${skipped.length ? `\n${skipped.join('\n')}` : ''}\n채널 입력창에 \`/taskbot ${offset ? '다음 주' : '이번 주'} 출근\` 을 쓰면 일정을 볼 수 있어요.` };
   }
   // 멤버는 자기 출근이 걸린 변경만(관리자는 모두)
   if (user.role !== 'admin' && !views.every((v) => v.op.u === user.id || (swap && (off?.id === user.id || on?.id === user.id)))) {
@@ -585,7 +585,7 @@ export async function taskInfo(ctx: SlackCtx, query: string): Promise<Msg> {
     blocks: [
       { type: 'section', text: { type: 'mrkdwn', text: `🔎 *'${query.replace(/[<>&]/g, '')}' 업무 ${defs.length}개*` } },
       { type: 'section', text: { type: 'mrkdwn', text: body.slice(0, 2900) } },
-      { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `/task 검수 금요일로 미뤄 줘` · `/task 검수 민지한테 넘겨 줘` · `/task 수정 검수`' }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `/taskbot 검수 금요일로 미뤄 줘` · `/taskbot 검수 민지한테 넘겨 줘` · `/taskbot 수정 검수`' }] },
     ],
   };
 }
@@ -616,7 +616,7 @@ export async function planMove(ctx: SlackCtx, user: User, query: string, when: s
   const d = await pickOne(ctx, query);
   if ('text' in d && !('id' in d)) return d as Msg;
   const def = d as Def;
-  if (def.repeat !== 'none') return { text: `*${def.title}* 은(는) 반복 업무라 여기서는 날짜를 못 옮겨요. \`/task 수정 ${def.title}\` 로 고쳐 주세요.` };
+  if (def.repeat !== 'none') return { text: `*${def.title}* 은(는) 반복 업무라 여기서는 날짜를 못 옮겨요. \`/taskbot 수정 ${def.title}\` 로 고쳐 주세요.` };
   const today = kstDate(ctx.now);
   const base = def.kind === 'weekly' ? def.dueDate ?? def.startDate : def.startDate;
   const target = /^[+-]\d+$/.test(when) ? addDays(base, Number(when)) : resolveDay(when, today);
