@@ -209,4 +209,34 @@ describe('slack /task', () => {
     expect(text).toContain('*지난 업무* 1개');
     expect(text).toContain('어제 못 한 것 · 12/22(화) · <@UMEM>');
   });
+
+  it('list buttons in the morning post and evening DM finish that occurrence and redraw the list', async () => {
+    const id = await createTask(db, admin, { title: '오늘 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    await sendMorningPost(ctx, 'CGEN');
+    type B = { text?: { text: string }; accessory?: { action_id: string; value?: string } };
+    const btn = (calls[0].body as { blocks: B[] }).blocks.find((b) => b.accessory)!.accessory!;
+    expect([btn.action_id, btn.value]).toEqual(['occ_done', `m|${id}|2026-12-23`]);
+    const press = (action_id: string, value: string, user = 'UMEM') =>
+      run(onInteraction({ type: 'block_actions', user: { id: user }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id, value }] } as never, ctx));
+    await press('occ_done', btn.value!);
+    expect((await getOneOffOccurrence(db, id))?.status).toBe('done');
+    const redrawn = responses.at(-1)!.body as { replace_original: boolean; blocks: B[] };
+    expect(redrawn.replace_original).toBe(true);
+    const row = redrawn.blocks.find((b) => b.accessory)!;
+    expect(row.text!.text).toContain('✅ ~오늘 검수~');
+    expect(row.accessory!.action_id).toBe('occ_undo');
+    await press('occ_undo', btn.value!);
+    expect((await getOneOffOccurrence(db, id))?.status).toBe('todo');
+    // 저녁 DM: 끝내면 목록에서 빠지고, 다 끝내면 축하 문구
+    calls = [];
+    await sendDailyDigest(ctx);
+    const dm = (calls[0].body as { blocks: B[] }).blocks.find((b) => b.accessory)!.accessory!;
+    expect(dm.value).toBe(`d|${id}|2026-12-23`);
+    await press('occ_done', dm.value!);
+    const after = responses.at(-1)!.body as { blocks: B[] };
+    expect(after.blocks[0].text!.text).toContain('남은 업무를 다 끝냈어요');
+    // 연결 안 한 사람이 누르면 안내만
+    await press('occ_done', dm.value!, 'UNOBODY');
+    expect(JSON.stringify(responses.at(-1)!.body)).toContain('연결');
+  });
 });

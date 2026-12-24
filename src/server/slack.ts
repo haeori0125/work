@@ -7,7 +7,7 @@ import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
 import { createRequest } from '@/lib/requests';
 import {
-  HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import {
@@ -156,6 +156,10 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
   }
   if (p.type === 'block_actions') {
     const act = p.actions?.[0];
+    if (act && (act.action_id === 'occ_done' || act.action_id === 'occ_undo') && act.value) {
+      const value = act.value;
+      return { reply: null, later: () => toggleListItem(p, value, act.action_id === 'occ_done', ctx) };
+    }
     if (act && (act.action_id === 'task_done' || act.action_id === 'task_undo')) {
       return { reply: null, later: () => toggleDone(p, Number(act.value), act.action_id === 'task_done', ctx) };
     }
@@ -324,22 +328,33 @@ async function submitEdit(slackUser: string, meta: ModalMeta, input: Parameters<
   } catch (e) { await tellUser(ctx, channel, slackUser, errText(e)); }
 }
 
+const whenOf = (o: Occurrence) => (o.kind === 'weekly' && o.dueDate ? `~${formatDateLabel(o.dueDate)}` : formatDateLabel(o.kind === 'weekly' ? o.startDate : o.occurrenceKey));
+const itemOf = (o: Occurrence, extra: Partial<ListItem> = {}): ListItem => ({
+  taskId: o.taskId, key: o.occurrenceKey, title: o.title, parts: o.parts.length, done: o.status === 'done', ...extra,
+});
+
+/** 한 사람의 저녁 목록(아직 안 끝낸 것). 목록을 미리 받아 두면 여러 사람에게 보낼 때 다시 읽지 않는다 */
+async function digestMessage(ctx: SlackCtx, userId: number, lists?: { today: Occurrence[]; past: Occurrence[] }) {
+  const today = kstDate(ctx.now);
+  const l = lists ?? { today: await getTodayOccurrences(ctx.db, today), past: await getPastOccurrences(ctx.db, today) };
+  const mine = (list: Occurrence[]) => list.filter((o) => isMineToFinish(o, userId)).map((o) => itemOf(o, { when: whenOf(o) }));
+  const t = mine(l.today), past = mine(l.past);
+  return { count: t.length + past.length, msg: buildDigest({ dateLabel: `${formatDateLabel(today)} 저녁`, today: t, past, siteUrl: ctx.siteUrl }) };
+}
+
 /** 매일 저녁: 슬랙을 연결한 사람마다 아직 안 끝낸 업무를 DM으로(없으면 안 보냄). 보낸 사람 수 */
 export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
   const today = kstDate(ctx.now);
   const people = await ctx.db.select({ id: users.id, slack: users.slackUserId }).from(users)
     .where(and(isNotNull(users.slackUserId), eq(users.status, 'active')));
   if (!people.length) { console.log('[slack digest] 슬랙을 연결한 사람이 없어요'); return 0; }
-  const [todayList, pastList] = await Promise.all([getTodayOccurrences(ctx.db, today), getPastOccurrences(ctx.db, today)]);
-  const when = (o: Occurrence) => (o.kind === 'weekly' && o.dueDate ? `~${formatDateLabel(o.dueDate)}` : formatDateLabel(o.kind === 'weekly' ? o.startDate : o.occurrenceKey));
+  const lists = { today: await getTodayOccurrences(ctx.db, today), past: await getPastOccurrences(ctx.db, today) };
   let sent = 0, withTasks = 0;
   const failed: string[] = [];
   for (const p of people) {
-    const mine = (list: Occurrence[]) => list.filter((o) => isMineToFinish(o, p.id)).map((o) => ({ title: o.title, when: when(o) }));
-    const t = mine(todayList), past = mine(pastList);
-    if (!t.length && !past.length) continue;
+    const { count, msg } = await digestMessage(ctx, p.id, lists);
+    if (!count) continue;
     withTasks += 1;
-    const msg = buildDigest({ dateLabel: `${formatDateLabel(today)} 저녁`, today: t, past, siteUrl: ctx.siteUrl });
     try {
       const r = await ctx.slack.call('chat.postMessage', { channel: p.slack, ...msg });
       if (r.ok) sent += 1; else failed.push(String(r.error));
@@ -350,26 +365,44 @@ export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
   return sent;
 }
 
-/** 매일 아침: 정한 채널에 오늘 팀 전체 할 일 + 지난 업무(둘 다 없으면 안 올림). 올린 업무 수 */
-export async function sendMorningPost(ctx: SlackCtx, channel: string): Promise<number> {
+/** 아침 채널 목록(지금 상태). 오늘 할 일도 지난 업무도 없으면 count 0 */
+async function morningMessage(ctx: SlackCtx) {
   const today = kstDate(ctx.now);
   const [items, past] = await Promise.all([getTodayOccurrences(ctx.db, today), getPastOccurrences(ctx.db, today)]);
-  if (!items.length && !past.length) { console.log('[slack morning] 오늘 할 일도 지난 업무도 없어서 안 올렸어요'); return 0; }
   const ids = [...new Set([...items, ...past].flatMap((o) => o.assignees.map((a) => a.id)))];
   const rows = ids.length
     ? await ctx.db.select({ name: users.name, slack: users.slackUserId }).from(users).where(and(inArray(users.id, ids), isNotNull(users.slackUserId)))
     : [];
-  const when = (o: Occurrence) => (o.kind === 'weekly' && o.dueDate ? `~${formatDateLabel(o.dueDate)}` : formatDateLabel(o.kind === 'weekly' ? o.startDate : o.occurrenceKey));
   const msg = buildMorningPost({
     dateLabel: formatDateLabel(today), siteUrl: ctx.siteUrl,
     mentions: Object.fromEntries(rows.map((r) => [r.name, r.slack!])),
-    items: items.map((o) => ({ title: o.title, who: o.assignees.map((a) => a.name), due: !!o.dueHere, parts: o.parts.length })),
-    past: past.map((o) => ({ title: o.title, who: o.assignees.map((a) => a.name), parts: o.parts.length, when: when(o) })),
+    items: items.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), due: !!o.dueHere })),
+    past: past.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), when: whenOf(o) })),
   });
+  return { today: items.length, past: past.length, msg };
+}
+
+/** 매일 아침: 정한 채널에 오늘 팀 전체 할 일 + 지난 업무(둘 다 없으면 안 올림). 올린 업무 수 */
+export async function sendMorningPost(ctx: SlackCtx, channel: string): Promise<number> {
+  const { today, past, msg } = await morningMessage(ctx);
+  if (!today && !past) { console.log('[slack morning] 오늘 할 일도 지난 업무도 없어서 안 올렸어요'); return 0; }
   const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
-  const n = items.length + past.length;
-  console.log(r.ok ? `[slack morning] 오늘 ${items.length}개 · 지난 업무 ${past.length}개 올렸어요` : `[slack morning] 못 올렸어요: ${r.error}`);
-  return r.ok ? n : 0;
+  console.log(r.ok ? `[slack morning] 오늘 ${today}개 · 지난 업무 ${past}개 올렸어요` : `[slack morning] 못 올렸어요: ${r.error}`);
+  return r.ok ? today + past : 0;
+}
+
+/** 목록의 [완료]/[되돌리기]: 그 회차만 바꾸고 목록을 다시 그린다 */
+async function toggleListItem(p: Payload, value: string, done: boolean, ctx: SlackCtx) {
+  const say = (text: string) => (p.response_url ? ctx.slack.respond(p.response_url, { ...ephemeral(text), replace_original: false }) : Promise.resolve());
+  try {
+    const [kind, id, key] = value.split('|');
+    const user = await findUserBySlack(ctx.db, p.user.id);
+    if (!user) { await say(NOT_LINKED); return; }
+    await setStatus(ctx.db, user.id, Number(id), key, done ? 'done' : 'todo', ctx.now);
+    await syncSlackMessage(ctx, Number(id)); // 슬랙에서 만든 업무면 그 메시지도
+    const msg = kind === 'm' ? (await morningMessage(ctx)).msg : (await digestMessage(ctx, user.id)).msg;
+    if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
+  } catch (e) { await say(errText(e)); }
 }
 
 // ── 진짜 슬랙 ─────────────────────────────────────────────

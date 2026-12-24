@@ -249,47 +249,71 @@ export function buildAssignedDM(opts: {
   };
 }
 
-/** 매일 저녁 알림: 아직 안 끝낸 업무(오늘 · 지난 업무) */
-export function buildDigest(opts: {
-  dateLabel: string; today: { title: string; when: string }[]; past: { title: string; when: string }[]; siteUrl: string;
+/**
+ * 업무 목록 한 줄(아침 채널 공유 · 저녁 DM). 줄마다 버튼: 완료 / 되돌리기(끝낸 것) / 열기(파트가 있는 것).
+ * 버튼 값은 `목록종류|업무|회차`: 누르면 그 회차만 바꾸고 목록을 지금 상태로 다시 그린다
+ */
+export type ListItem = { taskId: number; key: string; title: string; who?: string[]; when?: string; due?: boolean; parts: number; done: boolean };
+export type ListKind = 'm' | 'd';
+const MAX_BLOCKS = 50;
+
+function buildTaskList(opts: {
+  kind: ListKind; head: string; text: string; groups: { label: string; items: ListItem[] }[]; siteUrl: string; mentions?: Record<string, string>;
 }) {
-  const line = (x: { title: string; when: string }) => `• ${esc(x.title)} · ${x.when}`;
-  const n = opts.today.length + opts.past.length;
-  const sections = [
-    ...(opts.today.length ? [`*오늘 할 일* ${opts.today.length}개\n${opts.today.map(line).join('\n')}`] : []),
-    ...(opts.past.length ? [`*지난 업무* ${opts.past.length}개\n${opts.past.map(line).join('\n')}`] : []),
-  ];
-  return {
-    text: `📋 아직 안 끝낸 업무 ${n}개`,
-    blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `📋 *아직 안 끝낸 업무 ${n}개* · ${opts.dateLabel}` } },
-      ...sections.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t.slice(0, 2900) } })),
-      { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Team Task 열기' }, url: opts.siteUrl, action_id: 'task_open' }] },
-    ],
+  const name = (n: string) => (opts.mentions?.[n] ? `<@${opts.mentions[n]}>` : esc(n));
+  const line = (x: ListItem) => {
+    const t = x.done ? `✅ ~${esc(x.title)}~` : `• ${esc(x.title)}`;
+    const who = x.who ? ` · ${x.who.length ? x.who.map(name).join(', ') : '담당 없음'}` : '';
+    return `${t}${x.due ? ' *(마감)*' : ''}${x.when ? ` · ${x.when}` : ''}${x.parts ? ` · 파트 ${x.parts}개` : ''}${who}`;
   };
+  const button = (x: ListItem) => (x.parts
+    ? { type: 'button', text: { type: 'plain_text', text: '열기' }, url: opts.siteUrl, action_id: 'task_open' }
+    : x.done
+      ? { type: 'button', text: { type: 'plain_text', text: '되돌리기' }, action_id: 'occ_undo', value: `${opts.kind}|${x.taskId}|${x.key}` }
+      : { type: 'button', style: 'primary', text: { type: 'plain_text', text: '완료' }, action_id: 'occ_done', value: `${opts.kind}|${x.taskId}|${x.key}` });
+  const groups = opts.groups.filter((g) => g.items.length);
+  // 칸 수(슬랙 50개 제한): 머리 1 + 묶음마다 제목·구분선 + 아래 버튼 1
+  let room = MAX_BLOCKS - 2 - groups.length * 2;
+  const blocks: Record<string, unknown>[] = [{ type: 'section', text: { type: 'mrkdwn', text: opts.head } }];
+  groups.forEach((g, gi) => {
+    if (gi) blocks.push({ type: 'divider' });
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: g.label } });
+    const withButtons = g.items.slice(0, Math.max(0, room - 1));
+    const rest = g.items.slice(withButtons.length);
+    room -= withButtons.length;
+    for (const x of withButtons) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: line(x).slice(0, 2900) }, accessory: button(x) });
+    // 넘치는 줄은 버튼 없이 글자로만
+    if (rest.length) { blocks.push(...chunk(rest.map(line).join('\n'), 2900).slice(0, 1).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } }))); room -= 1; }
+  });
+  blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Team Task 열기' }, url: opts.siteUrl, action_id: 'task_open' }] });
+  return { text: opts.text, blocks };
+}
+
+/** 매일 저녁 알림: 아직 안 끝낸 업무(오늘 · 지난 업무) */
+export function buildDigest(opts: { dateLabel: string; today: ListItem[]; past: ListItem[]; siteUrl: string }) {
+  const n = opts.today.filter((x) => !x.done).length + opts.past.length;
+  return buildTaskList({
+    kind: 'd', siteUrl: opts.siteUrl,
+    head: n ? `📋 *아직 안 끝낸 업무 ${n}개* · ${opts.dateLabel}` : `🎉 *남은 업무를 다 끝냈어요* · ${opts.dateLabel}`,
+    text: n ? `📋 아직 안 끝낸 업무 ${n}개` : '🎉 남은 업무를 다 끝냈어요',
+    groups: [{ label: `*오늘 할 일* ${opts.today.length}개`, items: opts.today }, { label: `*지난 업무* ${opts.past.length}개`, items: opts.past }],
+  });
 }
 
 /** 아침 채널 공유: 오늘 팀 전체 할 일 + 지난 업무(아직 안 끝낸 것). 담당은 @멘션(연결 안 한 사람은 이름) */
-type MorningItem = { title: string; who: string[]; due?: boolean; parts: number; when?: string };
 export function buildMorningPost(opts: {
-  dateLabel: string; items: MorningItem[]; past?: MorningItem[]; siteUrl: string; mentions: Record<string, string>;
+  dateLabel: string; items: ListItem[]; past?: ListItem[]; siteUrl: string; mentions: Record<string, string>;
 }) {
-  const name = (n: string) => (opts.mentions[n] ? `<@${opts.mentions[n]}>` : esc(n));
-  const line = (x: MorningItem) =>
-    `• ${esc(x.title)}${x.due ? ' *(마감)*' : ''}${x.when ? ` · ${x.when}` : ''}${x.parts ? ` · 파트 ${x.parts}개` : ''} · ${x.who.length ? x.who.map(name).join(', ') : '담당 없음'}`;
   const past = opts.past ?? [];
-  const section = (head: string, list: MorningItem[]) =>
-    // 슬랙 한 칸은 3000자까지라 길면 나눠 담는다
-    chunk(`${head}\n${list.map(line).join('\n')}`, 2900).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } }));
-  return {
+  return buildTaskList({
+    kind: 'm', siteUrl: opts.siteUrl, mentions: opts.mentions,
+    head: `☀️ *${opts.dateLabel} 업무*${opts.items.length ? '' : ' · 오늘 할 일 없음'}`,
     text: `☀️ 오늘 할 일 ${opts.items.length}개${past.length ? ` · 지난 업무 ${past.length}개` : ''} · ${opts.dateLabel}`,
-    blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `☀️ *${opts.dateLabel} 업무*` } },
-      ...(opts.items.length ? section(`*오늘 할 일* ${opts.items.length}개`, opts.items) : [{ type: 'section', text: { type: 'mrkdwn', text: '*오늘 할 일* 없음' } }]),
-      ...(past.length ? [{ type: 'divider' }, ...section(`*지난 업무* ${past.length}개 · 아직 안 끝났어요`, past)] : []),
-      { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Team Task 열기' }, url: opts.siteUrl, action_id: 'task_open' }] },
+    groups: [
+      { label: `*오늘 할 일* ${opts.items.length}개`, items: opts.items },
+      { label: `*지난 업무* ${past.length}개 · 아직 안 끝났어요`, items: past },
     ],
-  };
+  });
 }
 
 function chunk(text: string, max: number): string[] {
