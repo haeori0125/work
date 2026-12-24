@@ -235,6 +235,20 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
         }
         // Gemini 없이 정해진 말로만 읽었는데 질문처럼 보이면: 창을 바로 열지 않는다
         if (!aiTried && looksLikeQuestion(cmd.title)) { await notUnderstood(); return; }
+        // 멘션(창을 바로 못 여는 곳): 할 일인지 확실하지 않으면 못 알아들었다고 하고 버튼으로 등록하게
+        if (!form.get('trigger_id')) {
+          if (!initial) { await notUnderstood(); return; }
+          const value = JSON.stringify({ meta, initial, title: cmd.title });
+          await out.send({
+            text: '업무로 등록할까요?',
+            blocks: [
+              { type: 'section', text: { type: 'mrkdwn', text: `📝 *업무로 등록할까요?*\n*${plain(initial.title)}*${initial.assigneeIds.length ? ` · ${members.filter((m) => initial!.assigneeIds.includes(m.id)).map((m) => m.name).join(', ')}` : ''}` } },
+              { type: 'context', elements: [{ type: 'mrkdwn', text: '아니면 무시하셔도 돼요. 쓸 수 있는 말은 `도움말`.' }] },
+              { type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: '등록 창 열기' }, action_id: 'open_create', value: value.slice(0, 2000) }] },
+            ],
+          });
+          return;
+        }
         const view = buildTaskModal({ title: initial?.title ?? cmd.title, today, members, me: user.id, meta, initial });
         const res = form.get('trigger_id') ? await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view }) : { ok: false, error: 'expired_trigger_id' };
         if (res.ok) { await out.opened(); return; }
