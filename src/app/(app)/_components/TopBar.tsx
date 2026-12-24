@@ -8,7 +8,7 @@ import { logoutAction } from '@/app/actions/auth';
 import { Avatar } from '@/app/_ui/Avatar';
 import { CheckIcon, GearIcon, RefreshIcon } from '@/app/_ui/icons';
 
-export function TopBar({ name, avatar, tabs, working }: { name: string; isAdmin: boolean; avatar: string | null; tabs: React.ReactNode; working: boolean }) {
+export function TopBar({ name, isAdmin, avatar, tabs, working }: { name: string; isAdmin: boolean; avatar: string | null; tabs: React.ReactNode; working: boolean }) {
   const path = usePathname();
   const [spinning, setSpinning] = useState(false);
   // 근무 중에 로그아웃을 누르면 퇴근도 할지 물어본다(퇴근 미기록이 남지 않게)
@@ -35,6 +35,8 @@ export function TopBar({ name, avatar, tabs, working }: { name: string; isAdmin:
         </Link>
         <Link href="/settings#profile" className="avatar-link" aria-label={`${name} 프로필`} title={`${name} · 프로필 사진 바꾸기`}>
           <Avatar name={name} src={avatar} size={30} />
+          {/* 누구로 로그인했는지 */}
+          <span className="me-name">{name}{isAdmin && <small>관리자</small>}</span>
         </Link>
         <form action={logoutAction} className="nav logout"
           onSubmit={(e) => { if (working) { e.preventDefault(); setError(null); ask.current?.showModal(); } }}>

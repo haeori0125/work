@@ -259,4 +259,19 @@ describe('slack /task', () => {
     expect(calls[0].method).toBe('chat.postMessage');
     expect((calls[0].body as { channel: string }).channel).toBe('DMEM');
   });
+
+  it('fills the create form from what Gemini understood, and says so when Gemini is blocked', async () => {
+    ctx.interpret = async () => ({ ok: true, value: { intent: 'create', title: '검수', assignees: ['민지'], kind: 'weekly', date: '2026-12-23', due: '2026-12-25' } });
+    await run(onCommand(cmd({ text: '민지한테 금요일까지 검수 맡겨 줘' }), ctx));
+    const view = JSON.stringify(calls[0].body.view);
+    expect(view).toContain('"initial_value":"검수"');
+    expect(view).toContain('2026-12-25');
+    expect(view).toContain(String(member));
+    calls = []; responses = [];
+    ctx.interpret = async () => ({ ok: false, reason: 'blocked' });
+    await run(onCommand(cmd({ text: '민지한테 금요일까지 검수 맡겨 줘' }), ctx));
+    expect(responses[0].body.text).toContain('무료 한도에 막혀서');
+    expect(calls[0].method).toBe('views.open'); // 정해진 말 방식: 쓴 글자 그대로 제목
+    ctx.interpret = undefined;
+  });
 });

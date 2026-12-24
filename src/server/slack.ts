@@ -5,9 +5,10 @@ import { taskAssignees, taskParts, tasks, users } from '@/db/schema';
 import type { Db } from '@/db/types';
 import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
+import type { AiIntent, Interpreter } from '@/lib/gemini';
 import { createRequest } from '@/lib/requests';
 import {
-  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import {
@@ -22,7 +23,7 @@ export type SlackClient = {
   /** 명령어·버튼이 준 response_url로 답장 */
   respond: (url: string, body: Json) => Promise<void>;
 };
-export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string };
+export type SlackCtx = { db: Db; slack: SlackClient; now: Date; siteUrl: string; interpret?: Interpreter | null };
 export type Handled = { reply: Json | null; later?: () => Promise<void> };
 
 const ephemeral = (text: string) => ({ response_type: 'ephemeral', text });
@@ -110,12 +111,53 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
         const user = await findUserBySlack(ctx.db, slackUser);
         if (!user) { await say(NOT_LINKED); return; }
         const members = await listActiveMembers(ctx.db);
+        const today = kstDate(ctx.now);
         const meta: ModalMeta = { channel: form.get('channel_id') ?? '', asRequest: user.role !== 'admin' };
-        const view = buildTaskModal({ title: cmd.title, today: kstDate(ctx.now), members, me: user.id, meta });
+        let initial: ModalInitial | undefined;
+        // 자유로운 말이면 Gemini로 알아듣기. 막히면 알리고 정해진 말(쓴 글자 그대로 제목)로 넘어간다
+        if (ctx.interpret && cmd.title) {
+          const r = await ctx.interpret(cmd.title, { today, members: members.map((m) => m.name) });
+          if (!r.ok) {
+            await say(r.reason === 'blocked'
+              ? '⚠️ Gemini 무료 한도에 막혀서 정해진 말 방식으로 처리했어요. (`/task 도움말` 에 쓸 수 있는 말이 있어요)'
+              : '⚠️ Gemini가 응답하지 않아서 정해진 말 방식으로 처리했어요.');
+          } else {
+            const ai = r.value;
+            if (ai.intent === 'mine') { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await digestMessage(ctx, user.id)).msg }); return; }
+            if (ai.intent === 'team') { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await morningMessage(ctx, addDays(today, ai.days ?? 0))).msg }); return; }
+            if (ai.intent === 'done' && ai.query) { await ctx.slack.respond(responseUrl, { response_type: 'ephemeral', ...(await finishByName(ctx, slackUser, ai.query)) }); return; }
+            if (ai.intent === 'help') { await say(HELP_TEXT); return; }
+            initial = initialFromAi(ai, cmd.title, today, members);
+          }
+        }
+        const view = buildTaskModal({ title: initial?.title ?? cmd.title, today, members, me: user.id, meta, initial });
         const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
-        if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. `/task` 를 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
+        if (res.ok) return;
+        if (res.error !== 'expired_trigger_id') { await say(`창을 열지 못했어요 (${res.error}).`); return; }
+        // 알아듣는 데 시간이 걸려 창을 열 시간이 지났으면: 버튼을 누르면 채운 그대로 열린다
+        const value = JSON.stringify({ meta, initial: initial ?? null, title: cmd.title });
+        await ctx.slack.respond(responseUrl, {
+          response_type: 'ephemeral', text: '등록 창 열기',
+          blocks: [
+            { type: 'section', text: { type: 'mrkdwn', text: initial ? `이렇게 알아들었어요: *${initial.title.replace(/[<>&]/g, '')}*${initial.assigneeIds.length ? ` · ${members.filter((m) => initial!.assigneeIds.includes(m.id)).map((m) => m.name).join(', ')}` : ''}` : '창을 여는 데 시간이 걸렸어요.' } },
+            { type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: '등록 창 열기' }, action_id: 'open_create', value: value.slice(0, 2000) }] },
+          ],
+        });
       } catch (e) { await say(errText(e)); }
     },
+  };
+}
+
+/** Gemini가 알아들은 내용 → 등록 창에 미리 채울 값(이름은 팀원 목록에서만, 날짜가 이상하면 오늘) */
+export function initialFromAi(ai: AiIntent, raw: string, today: string, members: { id: number; name: string }[]): ModalInitial {
+  const ids = (ai.assignees ?? []).map((n) => members.find((m) => m.name === n) ?? members.find((m) => m.name.includes(n) || n.includes(m.name)))
+    .filter((m): m is { id: number; name: string } => !!m).map((m) => m.id);
+  const kind = ai.kind === 'weekly' || ai.due ? 'weekly' : 'dated';
+  const startDate = ai.date ?? today;
+  const dueDate = kind === 'weekly' && ai.due && ai.due >= startDate ? ai.due : null;
+  return {
+    title: (ai.title ?? raw).slice(0, 100), description: ai.description ?? null, kind, startDate, dueDate,
+    assigneeIds: [...new Set(ids)], parts: [],
   };
 }
 
@@ -198,6 +240,7 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
 type Payload = {
   type: string;
   user: { id: string };
+  trigger_id?: string;
   view?: { id?: string; hash?: string; callback_id: string; private_metadata: string; state: { values: Parameters<typeof readTaskModal>[0] } };
   actions?: { action_id: string; value?: string }[];
   response_url?: string;
@@ -254,6 +297,21 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
   }
   if (p.type === 'block_actions') {
     const act = p.actions?.[0];
+    if (act && act.action_id === 'open_create' && act.value) {
+      const value = act.value;
+      return {
+        reply: null,
+        later: async () => {
+          try {
+            const { meta, initial, title } = JSON.parse(value) as { meta: ModalMeta; initial: ModalInitial | null; title: string };
+            const user = await findUserBySlack(ctx.db, p.user.id);
+            if (!user) return;
+            const view = buildTaskModal({ title: initial?.title ?? title, today: kstDate(ctx.now), members: await listActiveMembers(ctx.db), me: user.id, meta: { ...meta, asRequest: user.role !== 'admin' }, initial: initial ?? undefined });
+            await ctx.slack.call('views.open', { trigger_id: p.trigger_id, view });
+          } catch (e) { console.warn('[slack] open_create', e); }
+        },
+      };
+    }
     if (act && (act.action_id === 'occ_done' || act.action_id === 'occ_undo') && act.value) {
       const value = act.value;
       return { reply: null, later: () => toggleListItem(p, value, act.action_id === 'occ_done', ctx) };
