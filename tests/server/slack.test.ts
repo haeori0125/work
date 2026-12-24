@@ -212,10 +212,11 @@ describe('slack /task', () => {
     const body = calls[0].body as { channel: string; blocks: { text?: { text: string } }[] };
     expect(body.channel).toBe('CGEN');
     const text = body.blocks.map((b) => b.text?.text ?? '').join('\n');
-    expect(text).toContain('온라인 QnA · <@UMEM>, 연결안함');
-    expect(text).toContain('홍보물 *(마감)* · 담당 없음');
-    expect(text).toContain('*지난 업무* 1개');
-    expect(text).toContain('어제 못 한 것 · 12/22(화) · <@UMEM>');
+    expect(text).toContain('*온라인 QnA*');
+    expect(text).toContain('<@UMEM>, 연결안함');
+    expect(text).toContain('*홍보물*   *마감*');
+    expect(text).toContain('⏰ *지난 업무*  1');
+    expect(text).toContain('*어제 못 한 것*   12/22(화)\n        <@UMEM>');
   });
 
   it('list buttons in the morning post and evening DM finish that occurrence and redraw the list', async () => {
@@ -233,7 +234,7 @@ describe('slack /task', () => {
     expect((await getOneOffOccurrence(db, id))?.status).toBe('done');
     const redrawn = responses.at(-1)!.body as { replace_original: boolean; blocks: B[] };
     expect(redrawn.replace_original).toBe(true);
-    expect(redrawn.blocks.map((b) => b.text?.text ?? '').join('\n')).toContain('✅ ~오늘 검수~');
+    expect(redrawn.blocks.map((b) => b.text?.text ?? '').join('\n')).toContain('✅  ~오늘 검수~');
     expect(firstButton(redrawn.blocks).action_id).toBe('occ_undo:0');
     await press('occ_undo', btn.value!);
     expect((await getOneOffOccurrence(db, id))?.status).toBe('todo');
@@ -387,6 +388,10 @@ describe('slack /task', () => {
     await mention('모의고사 검수');
     expect(calls.map((c) => c.method)).toEqual(['chat.postMessage']);
     expect(JSON.stringify(calls[0].body)).toContain('open_create');
+    // 목록 답 안의 `/task …` 안내도 멘션 형태로
+    calls = [];
+    await run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UMEM', text: '<@UBOT> 민지 출근', ts: '9.4' } }, ctx));
+    expect(JSON.stringify(calls.find((c) => c.method === 'chat.postMessage')!.body)).not.toContain('/task');
     // 멘션으로 연결: 답은 그 사람에게만(postEphemeral)
     calls = [];
     await run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UNEW', text: '<@UBOT> 연결 000000', ts: '9.1' } }, ctx));

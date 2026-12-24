@@ -375,7 +375,7 @@ function onMention(m: { bot: string; channel: string; user: string; text: string
     start: async () => {},
     send: async (msg) => {
       // 스레드에서는 / 명령어를 못 쓰니 안내 글의 `/task …` 를 @봇 … 으로
-      if (typeof msg.text === 'string' && !msg.blocks) msg = { ...msg, text: asMention(msg.text, m.bot) };
+      msg = JSON.parse(asMention(JSON.stringify(msg), m.bot)) as typeof msg;
       const r = await ctx.slack.call('chat.postMessage', { channel: m.channel, thread_ts: m.thread, ...msg });
       if (!r.ok) console.warn(`[slack mention] 답을 못 올렸어요: ${r.error} (채널 ${m.channel}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 이 채널에 초대해 주세요' : ''})`);
       else console.log('[slack mention] 답했어요');

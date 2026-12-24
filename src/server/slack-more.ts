@@ -112,20 +112,20 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
     case 'doing':
       return changeStatus(ctx, user!, cmd.kind, cmd.query, kind);
     case 'lecture': {
-      let personId: number | null = null, personName = '';
+      let personId: number | null = null, personName = '', branch = '';
       if (cmd.who) {
         const p = findMember(await listActiveMembers(ctx.db), cmd.who);
-        if (!p) return null;
-        personId = p.id; personName = p.name;
+        // 팀원이 아니면 지점 이름으로("다음 주 강남 누구 나와")
+        if (p) { personId = p.id; personName = p.name; } else branch = cmd.who.replace(/(?:지점|점)$/, '');
       } else if (cmd.mine) {
         if (!user) return { text: NOT_LINKED_TEXT };
         personId = user.id; personName = user.name;
       }
       if (cmd.when) {
         const date = cmd.when === '오늘' ? today : cmd.when === '내일' ? addDays(today, 1) : cmd.when === '모레' ? addDays(today, 2) : resolveDay(cmd.when, today);
-        if (date) return dayLectures(ctx, date, personId, personName);
+        if (date) return dayLectures(ctx, date, personId, personName, branch);
       }
-      return lectureList(ctx, cmd.offset, personId, personName);
+      return lectureList(ctx, cmd.offset, personId, personName, branch);
     }
     case 'onsite':
       return planOnsite(ctx, user!, cmd.text);
@@ -191,9 +191,10 @@ const lectureLine = (l: { title: string; slot: 'pm' | 'eve'; staff: { name: stri
   `• ${SLOT_INFO[l.slot].label} *${l.title}* · ${l.staff.length ? l.staff.map((p) => `${p.name}${p.added ? '(추가)' : ''}`).join(', ') : '출근 없음'}${l.off.length ? ` _(빠짐: ${l.off.map((p) => p.name).join(', ')})_` : ''}`;
 
 /** 그날 현장 강의 출근 명단 */
-async function dayLectures(ctx: SlackCtx, date: string, personId: number | null, personName: string): Promise<Msg> {
+async function dayLectures(ctx: SlackCtx, date: string, personId: number | null, personName: string, branch = ''): Promise<Msg> {
   const [d] = await getOnsiteDays(ctx.db, date, date);
-  const lectures = personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures;
+  const lectures = (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
+    .filter((l) => !branch || norm(l.title).includes(norm(branch)));
   const head = `🏫 *${formatDateLabel(date)} ${personId ? `${personName} 님 ` : ''}출근 명단*`;
   return {
     text: head.replace(/\*/g, ''),
@@ -204,13 +205,14 @@ async function dayLectures(ctx: SlackCtx, date: string, personId: number | null,
   };
 }
 
-async function lectureList(ctx: SlackCtx, offset: number, personId: number | null = null, personName = ''): Promise<Msg> {
+async function lectureList(ctx: SlackCtx, offset: number, personId: number | null = null, personName = '', branch = ''): Promise<Msg> {
   const monday = addDays(weekStartOf(kstDate(ctx.now)), offset * 7);
   const days = (await getOnsiteDays(ctx.db, monday, addDays(monday, 6)))
-    .map((d) => ({ ...d, lectures: personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures }))
+    .map((d) => ({ ...d, lectures: (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
+      .filter((l) => !branch || norm(l.title).includes(norm(branch))) }))
     .filter((d) => d.lectures.length);
   const week = offset === 1 ? '다음 주' : offset === -1 ? '지난주' : '이번 주';
-  const name = personId ? `${week} ${personName} 님 출근` : `${week} 현장 강의 출근`;
+  const name = personId ? `${week} ${personName} 님 출근` : branch ? `${week} ${branch} 출근` : `${week} 현장 강의 출근`;
   const body = days.length
     ? days.map((d) => `*${formatDateLabel(d.date)}*\n${d.lectures.map(lectureLine).join('\n')}`).join('\n\n')
     : personId ? '출근하는 현장 강의가 없어요.' : '현장 강의가 없어요.';
