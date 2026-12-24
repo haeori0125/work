@@ -7,6 +7,7 @@ import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
 import { notifyAssigned, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
+import { createLecture, getOnsiteDays } from '@/lib/onsite';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
 
@@ -319,5 +320,48 @@ describe('slack /task', () => {
     expect(link.reply).toMatchObject({ response_type: 'ephemeral' });
     await run(link);
     expect(calls).toEqual([]);
+  });
+
+  it('answers more questions: this week, a weekday, a person, overdue, deadlines; start and undo by name', async () => {
+    await createTask(db, admin, { title: '목요일 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [member] });
+    await createTask(db, admin, { title: '어제 정리', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-22', endDate: null, assigneeIds: [member] });
+    const text = async (t: string, user = 'UMEM') => { responses = []; await run(onCommand(cmd({ user_id: user, text: t }), ctx)); return JSON.stringify(responses.at(-1)!.body); };
+    expect(await text('이번 주 할 일')).toContain('목요일 검수');
+    expect(await text('목요일 할 일')).toContain('목요일 검수');
+    expect(await text('금요일 할 일')).not.toContain('목요일 검수');
+    expect(await text('민지 할 일', 'UADMIN')).toContain('어제 정리');
+    expect(await text('밀린 업무')).toContain('어제 정리');
+    expect(await text('목요일 검수 시작')).toContain('진행 중');
+    expect(await text('목요일 검수 취소')).toContain('되돌렸');
+  });
+
+  it('changes onsite attendance after one confirm: swap people, take me out; members only their own', async () => {
+    const seung = await makeUser(db, '김승하');
+    const lec = await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    const plan = async (t: string, user: string) => {
+      responses = []; await run(onCommand(cmd({ user_id: user, text: t }), ctx));
+      return responses.at(-1)!.body as { text: string; blocks?: { elements?: { action_id: string; value: string }[] }[] };
+    };
+    const press = async (user: string, value: string) => {
+      responses = [];
+      await run(onInteraction({ type: 'block_actions', user: { id: user }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'onsite_apply', value }] } as never, ctx));
+      return JSON.stringify(responses.at(-1)!.body);
+    };
+    const staff = async () => (await getOnsiteDays(db, '2026-12-24', '2026-12-24'))[0].lectures[0].staff.map((p) => p.name);
+    // 관리자: 목요일 강남 민지 대신 승하
+    const swap = await plan('목요일 강남 민지 대신 승하', 'UADMIN');
+    expect(JSON.stringify(swap)).toContain('이렇게 바꿀까요');
+    expect(await staff()).toEqual(['민지']); // 누르기 전에는 그대로
+    const apply = swap.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'onsite_apply')!;
+    expect(await press('UADMIN', apply.value)).toContain('바꿨어요');
+    expect(await staff()).toEqual(['김승하']);
+    // 멤버가 남의 출근을 바꾸려 하면 막힘
+    expect((await plan('목요일 강남 김승하 빼 줘', 'UMEM')).text).toContain('관리자만');
+    // 멤버: 이번 주 출근 나 빼 줘 (원래대로 되돌린 뒤)
+    await press('UADMIN', JSON.stringify([{ l: lec, d: '2026-12-24', u: seung, k: null, w: 0 }, { l: lec, d: '2026-12-24', u: member, k: null, w: 1 }]));
+    const out = await plan('이번 주 출근 나 빼 줘', 'UMEM');
+    const v = out.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'onsite_apply')!;
+    await press('UMEM', v.value);
+    expect(await staff()).toEqual([]);
   });
 });

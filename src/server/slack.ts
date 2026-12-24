@@ -11,6 +11,7 @@ import {
   DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
+import { MORE_KINDS, answerMore, applyOnsite, redrawMore } from './slack-more';
 import {
   createTask, deleteTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
 } from '@/lib/tasks';
@@ -170,6 +171,21 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
       },
     };
   }
+  if (MORE_KINDS.has(cmd.kind)) {
+    const text = (form.get('text') ?? '').trim();
+    return {
+      reply: null,
+      later: async () => {
+        try {
+          const msg = await answerMore(ctx, slackUser, cmd, text);
+          if (msg) { await out.send(msg); return; }
+          // 팀원 이름이 아니었으면(예: "회의 할 일") 등록으로
+          await commandInner(form, { kind: 'create', title: text }, ctx).later?.();
+        } catch (e) { await say(errText(e)); }
+      },
+    };
+  }
+  if (cmd.kind !== 'create') return { reply: ephemeral(HELP_TEXT) };
   // 업무 등록 창 열기(창은 명령어를 받은 뒤 3초 안에 열어야 한다)
   return {
     reply: null,
@@ -384,6 +400,16 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
             const view = buildTaskModal({ title: initial?.title ?? title, today: kstDate(ctx.now), members: await listActiveMembers(ctx.db), me: user.id, meta: { ...meta, asRequest: user.role !== 'admin' }, initial: initial ?? undefined });
             await ctx.slack.call('views.open', { trigger_id: p.trigger_id, view });
           } catch (e) { console.warn('[slack] open_create', e); }
+        },
+      };
+    }
+    if (act && (act.action_id === 'onsite_apply' || act.action_id === 'onsite_cancel')) {
+      const value = act.value ?? '';
+      return {
+        reply: null,
+        later: async () => {
+          const msg = act.action_id === 'onsite_cancel' ? { text: '출근 바꾸기를 취소했어요.' } : await applyOnsite(ctx, p.user.id, value).catch((e) => ({ text: errText(e) }));
+          if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
         },
       };
     }
@@ -673,7 +699,9 @@ async function toggleListItem(p: Payload, value: string, done: boolean, ctx: Sla
     if (!user) { await say(NOT_LINKED); return; }
     await setStatus(ctx.db, user.id, Number(id), key, done ? 'done' : 'todo', ctx.now);
     await syncSlackMessage(ctx, Number(id)); // 슬랙에서 만든 업무면 그 메시지도
-    const msg = kind.startsWith('m') ? (await morningMessage(ctx, kind.split('@')[1])).msg : (await digestMessage(ctx, user.id)).msg;
+    const msg = kind.startsWith('q:') ? await redrawMore(ctx, p.user.id, kind)
+      : kind.startsWith('m') ? (await morningMessage(ctx, kind.split('@')[1])).msg : (await digestMessage(ctx, user.id)).msg;
+    if (!msg) return;
     if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
   } catch (e) { await say(errText(e)); }
 }
