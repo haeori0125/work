@@ -350,23 +350,26 @@ export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
   return sent;
 }
 
-/** 매일 아침: 정한 채널에 오늘 팀 전체 할 일(없으면 안 올림). 올린 업무 수 */
+/** 매일 아침: 정한 채널에 오늘 팀 전체 할 일 + 지난 업무(둘 다 없으면 안 올림). 올린 업무 수 */
 export async function sendMorningPost(ctx: SlackCtx, channel: string): Promise<number> {
   const today = kstDate(ctx.now);
-  const items = await getTodayOccurrences(ctx.db, today);
-  if (!items.length) { console.log('[slack morning] 오늘 할 일이 없어서 안 올렸어요'); return 0; }
-  const names = [...new Set(items.flatMap((o) => o.assignees.map((a) => a.id)))];
-  const rows = names.length
-    ? await ctx.db.select({ name: users.name, slack: users.slackUserId }).from(users).where(and(inArray(users.id, names), isNotNull(users.slackUserId)))
+  const [items, past] = await Promise.all([getTodayOccurrences(ctx.db, today), getPastOccurrences(ctx.db, today)]);
+  if (!items.length && !past.length) { console.log('[slack morning] 오늘 할 일도 지난 업무도 없어서 안 올렸어요'); return 0; }
+  const ids = [...new Set([...items, ...past].flatMap((o) => o.assignees.map((a) => a.id)))];
+  const rows = ids.length
+    ? await ctx.db.select({ name: users.name, slack: users.slackUserId }).from(users).where(and(inArray(users.id, ids), isNotNull(users.slackUserId)))
     : [];
+  const when = (o: Occurrence) => (o.kind === 'weekly' && o.dueDate ? `~${formatDateLabel(o.dueDate)}` : formatDateLabel(o.kind === 'weekly' ? o.startDate : o.occurrenceKey));
   const msg = buildMorningPost({
     dateLabel: formatDateLabel(today), siteUrl: ctx.siteUrl,
     mentions: Object.fromEntries(rows.map((r) => [r.name, r.slack!])),
     items: items.map((o) => ({ title: o.title, who: o.assignees.map((a) => a.name), due: !!o.dueHere, parts: o.parts.length })),
+    past: past.map((o) => ({ title: o.title, who: o.assignees.map((a) => a.name), parts: o.parts.length, when: when(o) })),
   });
   const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
-  console.log(r.ok ? `[slack morning] ${items.length}개 올렸어요` : `[slack morning] 못 올렸어요: ${r.error}`);
-  return r.ok ? items.length : 0;
+  const n = items.length + past.length;
+  console.log(r.ok ? `[slack morning] 오늘 ${items.length}개 · 지난 업무 ${past.length}개 올렸어요` : `[slack morning] 못 올렸어요: ${r.error}`);
+  return r.ok ? n : 0;
 }
 
 // ── 진짜 슬랙 ─────────────────────────────────────────────

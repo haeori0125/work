@@ -269,20 +269,24 @@ export function buildDigest(opts: {
   };
 }
 
-/** 아침 채널 공유: 오늘 팀 전체 할 일. 담당은 @멘션(연결 안 한 사람은 이름) */
+/** 아침 채널 공유: 오늘 팀 전체 할 일 + 지난 업무(아직 안 끝낸 것). 담당은 @멘션(연결 안 한 사람은 이름) */
+type MorningItem = { title: string; who: string[]; due?: boolean; parts: number; when?: string };
 export function buildMorningPost(opts: {
-  dateLabel: string; items: { title: string; who: string[]; due: boolean; parts: number }[]; siteUrl: string; mentions: Record<string, string>;
+  dateLabel: string; items: MorningItem[]; past?: MorningItem[]; siteUrl: string; mentions: Record<string, string>;
 }) {
   const name = (n: string) => (opts.mentions[n] ? `<@${opts.mentions[n]}>` : esc(n));
-  const line = (x: (typeof opts.items)[number]) =>
-    `• ${esc(x.title)}${x.due ? ' *(마감)*' : ''}${x.parts ? ` · 파트 ${x.parts}개` : ''} · ${x.who.length ? x.who.map(name).join(', ') : '담당 없음'}`;
-  const body = opts.items.map(line).join('\n');
+  const line = (x: MorningItem) =>
+    `• ${esc(x.title)}${x.due ? ' *(마감)*' : ''}${x.when ? ` · ${x.when}` : ''}${x.parts ? ` · 파트 ${x.parts}개` : ''} · ${x.who.length ? x.who.map(name).join(', ') : '담당 없음'}`;
+  const past = opts.past ?? [];
+  const section = (head: string, list: MorningItem[]) =>
+    // 슬랙 한 칸은 3000자까지라 길면 나눠 담는다
+    chunk(`${head}\n${list.map(line).join('\n')}`, 2900).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } }));
   return {
-    text: `☀️ 오늘 할 일 ${opts.items.length}개 · ${opts.dateLabel}`,
+    text: `☀️ 오늘 할 일 ${opts.items.length}개${past.length ? ` · 지난 업무 ${past.length}개` : ''} · ${opts.dateLabel}`,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `☀️ *오늘 할 일 ${opts.items.length}개* · ${opts.dateLabel}` } },
-      // 슬랙 한 칸은 3000자까지라 길면 나눠 담는다
-      ...chunk(body, 2900).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })),
+      { type: 'section', text: { type: 'mrkdwn', text: `☀️ *${opts.dateLabel} 업무*` } },
+      ...(opts.items.length ? section(`*오늘 할 일* ${opts.items.length}개`, opts.items) : [{ type: 'section', text: { type: 'mrkdwn', text: '*오늘 할 일* 없음' } }]),
+      ...(past.length ? [{ type: 'divider' }, ...section(`*지난 업무* ${past.length}개 · 아직 안 끝났어요`, past)] : []),
       { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Team Task 열기' }, url: opts.siteUrl, action_id: 'task_open' }] },
     ],
   };

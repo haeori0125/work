@@ -199,11 +199,14 @@ describe('slack /task', () => {
     const nobody = await makeUser(db, '연결안함');
     await createTask(db, admin, { title: '온라인 QnA', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member, nobody] });
     await createTask(db, admin, { title: '홍보물', description: null, kind: 'weekly', repeat: 'none', weekdays: [], startDate: '2026-12-21', endDate: null, dueDate: '2026-12-23', assigneeIds: [] });
-    expect(await sendMorningPost(ctx, 'CGEN')).toBe(2);
+    await createTask(db, admin, { title: '어제 못 한 것', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-22', endDate: null, assigneeIds: [member] });
+    expect(await sendMorningPost(ctx, 'CGEN')).toBe(3);
     const body = calls[0].body as { channel: string; blocks: { text?: { text: string } }[] };
     expect(body.channel).toBe('CGEN');
     const text = body.blocks.map((b) => b.text?.text ?? '').join('\n');
     expect(text).toContain('온라인 QnA · <@UMEM>, 연결안함');
     expect(text).toContain('홍보물 *(마감)* · 담당 없음');
+    expect(text).toContain('*지난 업무* 1개');
+    expect(text).toContain('어제 못 한 것 · 12/22(화) · <@UMEM>');
   });
 });
