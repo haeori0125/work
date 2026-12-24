@@ -11,7 +11,7 @@ import {
   DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
-import { MORE_KINDS, answerMore, applyOnsite, redrawMore } from './slack-more';
+import { MORE_KINDS, answerMore, applyAssign, applyOnsite, redrawMore } from './slack-more';
 import {
   createTask, deleteTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
 } from '@/lib/tasks';
@@ -326,6 +326,11 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   };
 }
 
+/** "`/task 내 업무`" → "@봇 `내 업무`" (연결은 / 명령어로만 안내) */
+function asMention(text: string, bot: string): string {
+  return text.replace(/`\/task ([^`]*)`/g, (all, rest: string) => (/^(?:연결|해제)/.test(rest) ? all : bot ? `<@${bot}> \`${rest}\`` : `\`${rest}\``));
+}
+
 /** 멘션에서는 창을 바로 못 열어서, 누르면 열리는 버튼 */
 function openButton(kind: 'edit' | 'delete', query: string, channel: string, label: string) {
   return {
@@ -343,13 +348,15 @@ function onMention(m: { bot: string; channel: string; user: string; text: string
   ctx.out = {
     start: async () => {},
     send: async (msg) => {
+      // 스레드에서는 / 명령어를 못 쓰니 안내 글의 `/task …` 를 @봇 … 으로
+      if (typeof msg.text === 'string' && !msg.blocks) msg = { ...msg, text: asMention(msg.text, m.bot) };
       const r = await ctx.slack.call('chat.postMessage', { channel: m.channel, thread_ts: m.thread, ...msg });
       if (!r.ok) console.warn(`[slack mention] 답을 못 올렸어요: ${r.error} (채널 ${m.channel}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 이 채널에 초대해 주세요' : ''})`);
       else console.log('[slack mention] 답했어요');
     },
     opened: async () => {},
   };
-  if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT.replace(/`\/task ([^`]*)`/g, m.bot ? `<@${m.bot}> \`$1\`` : '`$1`') }); } };
+  if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT }); } };
   const h = commandInner(form, cmd, ctx);
   return { reply: null, later: h.later ?? (async () => { await ctx.out!.send({ text: (h.reply as { text?: string } | null)?.text ?? HELP_TEXT }); }) };
 }
@@ -445,6 +452,17 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
             const view = buildTaskModal({ title: initial?.title ?? title, today: kstDate(ctx.now), members: await listActiveMembers(ctx.db), me: user.id, meta: { ...meta, asRequest: user.role !== 'admin' }, initial: initial ?? undefined });
             await ctx.slack.call('views.open', { trigger_id: p.trigger_id, view });
           } catch (e) { console.warn('[slack] open_create', e); }
+        },
+      };
+    }
+    if (act && act.action_id === 'assign_apply') {
+      const value = act.value ?? '';
+      return {
+        reply: null,
+        later: async () => {
+          const msg = await applyAssign(ctx, p.user.id, value, async (t, before, actor) => { await notifyAssigned(ctx, t, before, actor); await syncSlackMessage(ctx, t); })
+            .catch((e) => ({ text: errText(e) }));
+          if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
         },
       };
     }

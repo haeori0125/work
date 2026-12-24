@@ -31,8 +31,9 @@ export type SlackCommand =
   | { kind: 'person'; name: string }
   | { kind: 'undo'; query: string }
   | { kind: 'doing'; query: string }
-  | { kind: 'lecture'; offset: number; mine: boolean; who?: string }
+  | { kind: 'lecture'; offset: number; mine: boolean; who?: string; when?: string }
   | { kind: 'onsite'; text: string }
+  | { kind: 'assign'; text: string }
   | { kind: 'create'; title: string };
 
 export function parseCommand(text: string): SlackCommand {
@@ -44,6 +45,8 @@ export function parseCommand(text: string): SlackCommand {
   const edit = t.match(/^(?:수정|edit)(?:\s+(.*))?$/i);
   if (edit) return { kind: 'edit', query: (edit[1] ?? '').trim() };
   if (/^(?:도움말|help|\?|사용법|명령어|기능|뭐\s*할\s*수\s*있어(?:요)?\??|어떻게\s*써(?:요)?\??)$/i.test(t)) return { kind: 'help' };
+  // 업무 담당 바꾸기: "1/2 업무에서 이현은 빼 줘", "검수 담당 민지 대신 승하" (출근 얘기는 아래)
+  if (/업무|할\s*일|담당/.test(t) && /빼|빠지|빠져|제외|없애|대신|→|->|바꿔|교체|추가|넣어/.test(t) && !/출근|현장|강의|수업/.test(t)) return { kind: 'assign', text: t };
   // 현장 출근 바꾸기: "수요일 강남 민지 대신 승하", "이번 주 출근 나 빼 줘", "목요일 대치 나 추가"
   // (요일만 있고 지점·출근 말이 없으면 서버에서 강의 이름과 맞춰 보고, 아니면 업무 등록으로)
   if (/출근|현장|강의|수업|근무|지점|[가-힣]점(?:\s|$|에|은|는)|[월화수목금토일]요일/.test(t) && /대신|→|->|바꿔|바꾸|교체|빼|빠질|빠져|빠지|제외|추가|넣어|나갈|들어갈/.test(t)
@@ -76,16 +79,20 @@ export function parseCommand(text: string): SlackCommand {
   const ask = (...words: RegExp[]) => words.some((w) => w.test(rest)) && !rest.replace(new RegExp(words.map((w) => w.source).join('|'), 'g'), '').trim();
   // 현장 강의: "이번 주 강의", "다음 주 현장 강의"
   // 출근 = 현장 강의 출근. "이번 주 출근", "내 출근 언제야", "다음 주 민지 출근", "강의 일정"
-  if (/강의|수업|출근|현장/.test(t)) {
+  if (/강의|수업|출근|현장|근무자|근무|명단|출근자|누가\s*(?:나와|나오|가|와)/.test(t)) {
+    const dayWord = /[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}\s*일?|오늘|내일|모레/.exec(t)?.[0];
+    const when = dayWord ? (dayWord === '오늘' || dayWord === '내일' || dayWord === '모레' ? dayWord : t) : undefined;
     const left = t
       .replace(/다음\s*주|담주|차주|지난\s*주|저번\s*주|이번\s*주|금주/g, ' ')
+      .replace(/[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}\s*일?|오늘|내일|모레/g, ' ')
+      .replace(/근무자|출근자|명단|누가\s*(?:나와|나오|가|와)(?:요)?|누구/g, ' ')
       .replace(/현장|강의|수업|일정|시간표|출근|근무|스케줄|좀|언제(?:야|예요|지|더라)?|며칠|무슨\s*요일|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|뭐\s*(?:있어|야)?|있어|해|하는\s*날|날|[?？!.~]/g, ' ')
       .replace(/(?:^|\s)(?:내|나|제|저|나의)(?=\s|$|는|가|의)/g, ' ')
       .replace(/\s+(?:은|는|이|가|의|님)(?=\s|$)/g, ' ')
       .trim();
-    if (!left) return { kind: 'lecture', offset: weekOffset, mine };
+    if (!left) return { kind: 'lecture', offset: weekOffset, mine, when };
     const name = left.match(/^([가-힣A-Za-z]{2,10}?)\s*(?:님|씨)?\s*(?:의|은|는|이|가)?$/);
-    if (name) return { kind: 'lecture', offset: weekOffset, mine: false, who: name[1] };
+    if (name) return { kind: 'lecture', offset: weekOffset, mine: false, who: name[1], when };
   }
   // 밀린 업무: "지난 업무", "밀린 거", "마감 지난 거", "놓친 일"
   if (ask(/지난/, /밀린/, /놓친/, /못\s*한/, /미룬/, /마감\s*지난/, /기한\s*지난/) && !/주/.test(t)) return { kind: 'overdue', mine };
@@ -109,7 +116,7 @@ export function parseCommand(text: string): SlackCommand {
 
 /** "내", "나", "제" 가 들어가면 내 것만 */
 export function isMe(t: string): boolean {
-  return /(?:^|\s)(?:내|나|제|저)(?:\s|$|가|는|의|꺼|거)|^내|나한테|나의|내꺼|내\s*거/.test(t);
+  return /(?:^|\s)(?:내|나|제|저)(?:\s|$|가|는|의|꺼|거)|^내(?!일)|나한테|나의|내꺼|내\s*거/.test(t);
 }
 
 /** "금요일", "다음 주 월요일", "12/26", "12월 26일", "2026-12-26" → 날짜. 모르면 null */
@@ -162,6 +169,7 @@ export const HELP_TEXT = [
   '• `/task 민지 할 일` : 그 사람이 아직 안 끝낸 업무',
   '• `/task 밀린 업무` · `/task 마감 임박` : 날짜 지난 업무 / 7일 안에 마감인 기간 업무',
   '• `/task 이번 주 출근` · `/task 내 출근` · `/task 다음 주 민지 출근` : 현장 강의 출근 일정',
+  '• `/task 1/2 업무에서 이현은 빼 줘` · `/task 검수 담당 민지 대신 승하` · `/task 금요일 회의 준비 업무에 나 추가` : 업무 담당 바꾸기',
   '• `/task 수요일 강남 민지 대신 승하` · `/task 이번 주 출근 나 빼 줘` · `/task 목요일 대치 나 추가` : 현장 출근 바꾸기(한 번 확인하고 바꿔요)',
   '• `/task 완료 검수` : 이름에 \'검수\'가 들어간 남은 업무를 완료로 (`/task 검수 취소` 되돌리기, `/task 검수 시작` 진행 중)',
   '• `/task 수정` : 업무 고치기 (`/task 수정 단어` 로 찾기)',

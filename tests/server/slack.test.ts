@@ -389,4 +389,26 @@ describe('slack /task', () => {
     await run(onInteraction({ type: 'block_actions', user: { id: 'UADMIN' }, trigger_id: 'T9', response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'open_view', value: btn.value }] } as never, ctx));
     expect(calls[0]).toMatchObject({ method: 'views.open', body: { trigger_id: 'T9' } });
   });
+
+  it('changes task assignees after one confirm: "1/2 업무에서 민지 빼 줘", swap, members send a request', async () => {
+    const seung = await makeUser(db, '김승하');
+    const id = await createTask(db, admin, { title: '연초 정리', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2027-01-02', endDate: null, assigneeIds: [member, seung] });
+    const plan = async (t: string, user: string) => {
+      responses = []; await run(onCommand(cmd({ user_id: user, text: t }), ctx));
+      return responses.at(-1)!.body as { text: string; blocks?: { elements?: { action_id: string; value: string }[] }[] };
+    };
+    const valueOf = (m: { blocks?: { elements?: { action_id: string; value: string }[] }[] }) => m.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'assign_apply')!.value;
+    const press = (user: string, value: string) => run(onInteraction({ type: 'block_actions', user: { id: user }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'assign_apply', value }] } as never, ctx));
+    const owners = async () => (await listTaskDefinitions(db)).find((d) => d.id === id)!.assigneeIds.sort();
+    const m = await plan('1/2일 업무에서 민지 빼줘', 'UADMIN');
+    expect(JSON.stringify(m)).toContain('민지 빠짐');
+    await press('UADMIN', valueOf(m));
+    expect(await owners()).toEqual([seung]);
+    await press('UADMIN', valueOf(await plan('연초 정리 담당 승하 대신 민지', 'UADMIN')));
+    expect(await owners()).toEqual([member]);
+    // 멤버는 요청으로
+    await press('UMEM', valueOf(await plan('1/2 업무에 승하 추가', 'UMEM')));
+    expect(await owners()).toEqual([member]);
+    expect((await listPendingRequests(db)).length).toBe(1);
+  });
 });

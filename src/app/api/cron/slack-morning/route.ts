@@ -16,3 +16,6 @@ export async function GET(req: Request) {
   const posted = await sendMorningPost({ db: await getDb(), slack, now: new Date(), siteUrl: siteUrlOf(req) }, channel);
   return Response.json({ posted });
 }
+
+// 답한 뒤 이어서 하는 일(Gemini·DB)이 기본 시간 제한에 끊기지 않게
+export const maxDuration = 30;
