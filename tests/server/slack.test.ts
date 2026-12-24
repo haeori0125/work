@@ -5,7 +5,7 @@ import type { Db } from '@/db/types';
 import { listPendingRequests } from '@/lib/requests';
 import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
-import { notifyAssigned, onCommand, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
+import { notifyAssigned, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
@@ -238,5 +238,19 @@ describe('slack /task', () => {
     // 연결 안 한 사람이 누르면 안내만
     await press('occ_done', dm.value!, 'UNOBODY');
     expect(JSON.stringify(responses.at(-1)!.body)).toContain('연결');
+  });
+
+  it('answers fixed phrases in the bot DM and ignores bot messages', async () => {
+    const dm = (text: string, extra: Record<string, unknown> = {}) =>
+      ({ type: 'event_callback', event: { type: 'message', channel_type: 'im', channel: 'DMEM', user: 'UMEM', text, ...extra } });
+    expect(onEvent({ type: 'url_verification', challenge: 'abc' }, ctx).reply).toEqual({ challenge: 'abc' });
+    expect(onEvent(dm('내 업무', { bot_id: 'B1' }), ctx).later).toBeUndefined(); // 봇이 보낸 글
+    await createTask(db, admin, { title: '오늘 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
+    const said = async (text: string) => { calls = []; await run(onEvent(dm(text), ctx)); return JSON.stringify(calls[0].body); };
+    expect(await said('지금 내가 남은 업무 뭐있어')).toContain('오늘 검수');
+    expect(await said('오늘')).toContain('오늘 할 일');
+    expect(await said('안녕')).toContain('이렇게 말해 주면');
+    expect(calls[0].method).toBe('chat.postMessage');
+    expect((calls[0].body as { channel: string }).channel).toBe('DMEM');
   });
 });

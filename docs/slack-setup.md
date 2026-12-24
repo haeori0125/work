@@ -15,6 +15,10 @@ display_information:
   name: Team Task
   description: 슬랙에서 Team Task 업무를 등록하고 체크해요
 features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
   bot_user:
     display_name: Team Task
     always_online: true
@@ -31,7 +35,12 @@ oauth_config:
       - chat:write
       - chat:write.public
       - im:write
+      - im:history
 settings:
+  event_subscriptions:
+    request_url: https://ineedcaffeine-sunduck.vercel.app/api/slack/events
+    bot_events:
+      - message.im
   interactivity:
     is_enabled: true
     request_url: https://ineedcaffeine-sunduck.vercel.app/api/slack/interactions
@@ -80,3 +89,21 @@ Vercel 프로젝트 → **Settings → Environment Variables**에 아래 두 값
 - 알림은 슬랙 연결을 한 사람에게만 가요.
 - 비공개 채널이라면 `/invite @Team Task`로 봇을 초대해 주세요. 초대하지 않으면 메시지가 봇과의 개인 대화로 와요.
 - 슬랙 명령어는 스레드 안에서는 쓸 수 없어요(슬랙 제한).
+
+## 봇 DM으로 물어보기
+
+봇과의 개인 대화(DM)에 정해진 말을 쓰면 답해요. AI가 아니라 키워드로 알아들어서 무료예요.
+
+| 이렇게 쓰면 | 답 |
+|---|---|
+| `내 업무`, `남은 거 뭐 있어?`, `할 일 알려줘` | 내가 아직 안 끝낸 업무 (완료 버튼 포함) |
+| `오늘`, `내일`, `모레` | 그날 팀 전체 할 일 |
+| `연결 123456` / `해제` | 계정 연결 / 끊기 |
+| 그 밖의 말 | 할 수 있는 말 안내 |
+
+**이미 만든 앱에 켜는 법** (api.slack.com/apps → Team Task)
+1. **Event Subscriptions** → **Enable Events** 켜기 → Request URL에 `https://ineedcaffeine-sunduck.vercel.app/api/slack/events` 넣기 (Verified ✔가 떠야 해요)
+2. 같은 화면 **Subscribe to bot events** → **Add Bot User Event** → `message.im` 추가 → **Save Changes**
+3. **App Home** → **Show Tabs**의 **Messages Tab** 켜고, **Allow users to send Slash commands and messages from the messages tab** 체크
+4. 위쪽에 뜨는 **reinstall your app**(다시 설치)를 눌러 권한(`im:history`)을 승인
+

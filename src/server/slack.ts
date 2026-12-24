@@ -7,7 +7,7 @@ import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
 import { createRequest } from '@/lib/requests';
 import {
-  HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  DM_HELP_TEXT, HELP_TEXT, MAX_PARTS, buildAssignedDM, buildDigest, buildMorningPost, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import {
@@ -106,6 +106,48 @@ export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
         const res = await ctx.slack.call('views.open', { trigger_id: form.get('trigger_id'), view });
         if (!res.ok) await say(res.error === 'expired_trigger_id' ? '창을 여는 데 시간이 걸렸어요. `/task` 를 한 번 더 입력해 주세요.' : `창을 열지 못했어요 (${res.error}).`);
       } catch (e) { await say(errText(e)); }
+    },
+  };
+}
+
+// ── 봇 DM: 정해진 말만 알아듣고 답한다 ──────────────────────
+type SlackEvent = {
+  type?: string; challenge?: string;
+  event?: { type?: string; channel_type?: string; channel?: string; user?: string; text?: string; bot_id?: string; subtype?: string };
+};
+
+export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
+  // 슬랙 앱에 주소를 처음 넣을 때 확인용
+  if (body.type === 'url_verification') return { reply: { challenge: body.challenge } };
+  const e = body.event;
+  // 봇 DM에 사람이 쓴 글만(봇이 보낸 글·수정·삭제 알림은 무시)
+  if (body.type !== 'event_callback' || e?.type !== 'message' || e.channel_type !== 'im' || e.bot_id || e.subtype || !e.user || !e.channel) return { reply: null };
+  const channel = e.channel, slackUser = e.user, text = (e.text ?? '').trim();
+  return {
+    reply: null,
+    later: async () => {
+      const post = (msg: Record<string, unknown>) => ctx.slack.call('chat.postMessage', { channel, ...msg });
+      try {
+        const cmd = parseCommand(text);
+        if (cmd.kind === 'link') {
+          const { name } = await redeemLinkCode(ctx.db, cmd.code, slackUser, ctx.now);
+          await post({ text: `✅ Team Task *${name}* 님 계정과 연결됐어요. *내 업무* 라고 물어보세요!` });
+          return;
+        }
+        if (cmd.kind === 'unlink') {
+          await post({ text: (await unlinkSlack(ctx.db, { slackUserId: slackUser })) ? '연결을 끊었어요.' : '연결된 계정이 없어요.' });
+          return;
+        }
+        if (cmd.kind === 'mine') {
+          const user = await findUserBySlack(ctx.db, slackUser);
+          if (!user) { await post({ text: NOT_LINKED }); return; }
+          await post((await digestMessage(ctx, user.id)).msg);
+          return;
+        }
+        if (cmd.kind === 'team') { await post((await morningMessage(ctx, addDays(kstDate(ctx.now), cmd.days))).msg); return; }
+        // 그 밖의 말(인사, 등록하려는 말 등)은 할 수 있는 말을 알려 준다
+        await post({ text: DM_HELP_TEXT });
+      } catch (err) { await post({ text: errText(err) }); }
     },
   };
 }

@@ -42,6 +42,16 @@ export function parseCommand(text: string): SlackCommand {
   return { kind: 'create', title: t };
 }
 
+/** 봇 DM 안내(정해진 말만 알아듣는다) */
+export const DM_HELP_TEXT = [
+  '안녕하세요! 이렇게 말해 주면 알아들어요 🙂',
+  '• *내 업무* · *남은 거 뭐 있어?* → 내가 아직 안 끝낸 업무',
+  '• *오늘* · *내일* · *모레* → 그날 팀 전체 할 일',
+  '• *연결 123456* → Team Task 계정 연결 (설정 → 슬랙 연결에서 코드 받기)',
+  '• *해제* → 슬랙 연결 끊기',
+  '업무 등록·수정은 채널에서 `/task 할 일`, `/task 수정` 으로 해 주세요.',
+].join('\n');
+
 export const HELP_TEXT = [
   '*Team Task 슬랙 명령어*',
   '• `/task 할 일` : 업무 등록 창을 열어요(담당자·날짜 고르기)',
