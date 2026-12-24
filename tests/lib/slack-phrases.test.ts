@@ -91,9 +91,23 @@ describe('parseCommand: 다양한 말투', () => {
     ['내일 모두 할 일', 'team'],
     ['전체 밀린 업무', 'overdue'],
     ['금요일 전체 할 일', 'day'],
+    ['오늘 나의 할 일에 읽 현강용 교재 검수 추가해줘', 'create'],
+    ['내일 민지 할 일에 회의 준비 넣어줘', 'create'],
   ];
   it.each(cases)('%s → %s', (text, kind) => { expect(parseCommand(text).kind).toBe(kind); });
   it('keeps the original wording as the task title', () => {
     expect(parseCommand('이번주 회의록 정리')).toEqual({ kind: 'create', title: '이번주 회의록 정리' });
   });
+});
+
+import { readCreateWords } from '@/lib/slack';
+describe('readCreateWords: 등록 말에서 날짜·담당·제목', () => {
+  const me = { id: 1, name: '장은채' };
+  const ms = [me, { id: 2, name: '김민지' }, { id: 3, name: '이현은' }];
+  it.each([
+    ['오늘 나의 할 일에 읽 현강용 교재 검수 추가해줘', { title: '읽 현강용 교재 검수', startDate: '2026-12-24', dueDate: null, assigneeIds: [1] }],
+    ['내일 민지 할 일에 회의 준비 넣어줘', { title: '회의 준비', startDate: '2026-12-25', dueDate: null, assigneeIds: [2] }],
+    ['이현은 12/30까지 모의고사 검수 추가해주세요', { title: '모의고사 검수', startDate: '2026-12-24', dueDate: '2026-12-30', assigneeIds: [3] }],
+  ])('%s', (t, want) => expect(readCreateWords(t, '2026-12-24', me, ms)).toEqual(want));
+  it('등록하라는 말이 없으면 null', () => expect(readCreateWords('회의록 정리', '2026-12-24', me, ms)).toBeNull());
 });

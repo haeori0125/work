@@ -9,7 +9,7 @@ import { listActiveMembers } from '@/lib/members';
 import type { AiIntent, Interpreter } from '@/lib/gemini';
 import { createRequest } from '@/lib/requests';
 import {
-  DM_HELP_TEXT, looksLikeQuestion, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  DM_HELP_TEXT, looksLikeQuestion, readCreateWords, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import { MORE_KINDS, answerMore, applyAssign, applyMove, applyOnsite, redrawMore } from './slack-more';
@@ -234,6 +234,11 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
             initial = initialFromAi(ai, cmd.title, today, members);
           }
         }
+        // Gemini 없이도: "오늘 나의 할 일에 교재 검수 추가해 줘" 처럼 등록하라는 말이면 날짜·담당·제목을 뽑아 둔다
+        if (!initial) {
+          const w = readCreateWords(cmd.title, today, user, members);
+          if (w) initial = { title: w.title, description: null, kind: w.dueDate ? 'weekly' : 'dated', startDate: w.startDate, dueDate: w.dueDate, assigneeIds: w.assigneeIds, parts: [] };
+        }
         // Gemini 없이 정해진 말로만 읽었는데 질문처럼 보이면: 창을 바로 열지 않는다
         if (!aiTried && looksLikeQuestion(cmd.title)) { await notUnderstood(); return; }
         // 멘션(창을 바로 못 여는 곳): 할 일인지 확실하지 않으면 못 알아들었다고 하고 버튼으로 등록하게
@@ -243,7 +248,7 @@ function commandInner(form: URLSearchParams, cmd: ReturnType<typeof parseCommand
           await out.send({
             text: '업무로 등록할까요?',
             blocks: [
-              { type: 'section', text: { type: 'mrkdwn', text: `📝 *업무로 등록할까요?*\n*${plain(initial.title)}*${initial.assigneeIds.length ? ` · ${members.filter((m) => initial!.assigneeIds.includes(m.id)).map((m) => m.name).join(', ')}` : ''}` } },
+              { type: 'section', text: { type: 'mrkdwn', text: `📝 *업무로 등록할까요?*\n*${plain(initial.title)}*\n🗓️ ${whenLabel(initial)} · 👤 ${initial.assigneeIds.length ? members.filter((m) => initial!.assigneeIds.includes(m.id)).map((m) => m.name).join(', ') : '담당 없음'}` } },
               { type: 'context', elements: [{ type: 'mrkdwn', text: '아니면 무시하셔도 돼요. 쓸 수 있는 말은 `도움말`.' }] },
               { type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: '등록 창 열기' }, action_id: 'open_create', value: value.slice(0, 2000) }] },
             ],

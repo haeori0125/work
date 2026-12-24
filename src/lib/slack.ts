@@ -41,6 +41,39 @@ export type SlackCommand =
   | { kind: 'create'; title: string };
 
 /** 등록으로 읽혔지만 질문·부탁처럼 보이는 말("민지 언제 와?", "이거 어떻게 해") → 못 알아들었다고 말하는 게 낫다 */
+/**
+ * Gemini 없이 등록 말에서 날짜·담당·제목 뽑기.
+ * "오늘 나의 할 일에 교재 검수 추가해 줘" → 오늘 · 나 · "교재 검수"
+ * 등록하라는 말(추가·넣어·등록·맡겨·만들어)이 없으면 null
+ */
+export function readCreateWords(raw: string, today: string, me: { id: number; name: string }, members: { id: number; name: string }[]):
+  { title: string; startDate: string; dueDate: string | null; assigneeIds: number[] } | null {
+  let t = normalizeAsk(raw);
+  if (!/추가|넣어|등록|맡겨|만들어|부탁/.test(t)) return null;
+  const ids: number[] = [];
+  // 기간: "~까지"
+  let dueDate: string | null = null, startDate = today;
+  const until = t.match(new RegExp(`(${DATE_PHRASE.source})\\s*까지`));
+  if (until) { dueDate = resolveDay(until[1], today); t = t.replace(until[0], ' '); }
+  const day = t.match(DATE_PHRASE);
+  if (day) { const d = resolveDay(day[0].trim(), today); if (d) startDate = d; t = t.replace(day[0], ' '); }
+  if (dueDate && dueDate < startDate) dueDate = null;
+  // 사람: "나의/내/나/제" 와 팀원 이름(조사 떼고)
+  if (/(?:^|\s)(?:나의|내|나|제|저의|저)(?:\s|$|한테|에게)/.test(t)) { ids.push(me.id); t = t.replace(/(?:^|\s)(?:나의|내|나|제|저의|저)(?=\s|$|한테|에게)/g, ' '); }
+  for (const m of members) {
+    for (const k of [m.name, ...(m.name.length >= 3 ? [m.name.slice(1)] : [])]) {
+      const re = new RegExp(`(?:^|\\s)${k}\\s*(?:님|씨)?\\s*(?:의|한테|에게|이|가|은|는|도)?(?=\\s|$)`);
+      if (re.test(t)) { if (!ids.includes(m.id)) ids.push(m.id); t = t.replace(re, ' '); break; }
+    }
+  }
+  const title = t
+    .replace(/(?:할\s*일|업무|일정)\s*(?:에|으로|로)(?=\s|$)/g, ' ')
+    .replace(/(?:을|를)?\s*(?:업무로|할\s*일로)?\s*(?:추가|넣어|등록|맡겨|만들어|부탁)\S*(?:\s*(?:줘|주세요|줄래|해\s*줘|할게|해|요))*\s*$/, ' ')
+    .replace(/\s+/g, ' ').trim().replace(/(?:을|를)$/, '').trim();
+  if (!title) return null;
+  return { title: title.slice(0, 100), startDate, dueDate, assigneeIds: ids };
+}
+
 export function looksLikeQuestion(text: string): boolean {
   const t = text.trim();
   if (/맡겨|맡아|부탁|등록|추가해|만들어|넣어\s*줘|까지/.test(t)) return false;
@@ -73,6 +106,10 @@ export function parseCommand(text: string): SlackCommand {
 function parseCommand0(text: string): SlackCommand {
   const raw = text.trim();
   const t = normalizeAsk(raw);
+  // "오늘 나의 할 일에 교재 검수 추가해 줘", "내일 민지 업무로 회의 준비 넣어 줘": 새 업무 등록
+  // ("1/2 업무에 승하 추가" 처럼 사이에 사람 이름 하나만 있으면 담당 추가)
+  const addTo = t.match(/(?:할\s*일|업무|일정)\s*(?:에|으로|로)\s+(\S.*?)\s*(?:추가|넣어|등록|만들어)/);
+  if (addTo && !/빼|대신|출근|강의|현장/.test(t) && !/^(?:나|저|[가-힣]{2,4}(?:님|씨)?)\s*(?:을|를|도)?$/.test(addTo[1])) return { kind: 'create', title: raw };
   // 먼저 보는 말: "오늘 누가 뭐 해" → 팀 / "미완료", "안 끝난 거", "민지 못 끝낸 거"
   if (/^(?:안녕|하이|hi|hello|ㅎㅇ|머지|뭐지|뭐야|뭔데|뭐임|ㅁㅈ|\?+)$|^(?:안녕|하이|hi|hello)/i.test(t)) return { kind: 'chat', say: 'hi' };
   if (/^(?:고마워|고맙|감사|땡큐|thx|thanks|ㄱㅅ|ㄳ)/i.test(t)) return { kind: 'chat', say: 'thanks' };
