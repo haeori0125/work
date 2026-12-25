@@ -137,9 +137,40 @@ describe('slack /task', () => {
     }) as never, ctx));
     const [t] = await db.select().from(tasks);
     expect((await getOneOffOccurrence(db, t.id))?.parts.map((x) => [x.title, x.assignee?.name])).toEqual([['교육청', '민지']]);
-    const posted = calls[0].body as { blocks: { type: string; text?: { text: string }; elements?: { action_id: string }[] }[] };
+    const posted = calls[0].body as { blocks: { type: string; text?: { text: string }; elements?: { action_id: string; value?: string }[] }[] };
     expect(posted.blocks[1].text!.text).toContain('교육청 · <@UMEM>');
-    expect(posted.blocks.at(-1)!.elements!.map((e) => e.action_id)).toEqual(['task_open']);
+    // 파트마다 체크 버튼
+    const btns = posted.blocks.at(-1)!.elements!;
+    expect(btns.map((e) => e.action_id)).toEqual(['part_done:0', 'task_open']);
+    // 누르면 파트가 체크되고(파트가 다 끝나 업무도 완료), 채널 메시지가 바뀐다
+    calls = [];
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UMEM' }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'part_done:0', value: btns[0].value }] } as never, ctx));
+    const occ = await getOneOffOccurrence(db, t.id);
+    expect(occ?.parts[0].status).toBe('done');
+    expect(occ?.status).toBe('done');
+    const upd = calls.find((c) => c.method === 'chat.update')!;
+    expect(JSON.stringify(upd.body)).toContain('part_undo:0');
+  });
+
+  it('lists show a parts button that opens part checks; "검수 완료" on a parts task shows them too', async () => {
+    const id = await createTask(db, admin, { title: '모의고사 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [], parts: [{ title: '1~5번', assigneeId: member }, { title: '6~10번', assigneeId: admin }] });
+    responses = [];
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '오늘' }), ctx));
+    const list = JSON.stringify(responses.at(-1)!.body);
+    expect(list).toContain('parts_open');
+    responses = [];
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UMEM' }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'parts_open:0', value: `${id}|2026-12-23` }] } as never, ctx));
+    const box = responses.at(-1)!.body as { blocks: { elements?: { action_id: string; value: string }[] }[] };
+    expect(JSON.stringify(box)).toContain('파트 0/2 끝');
+    const first = box.blocks.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'part_done:0')!;
+    responses = [];
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UMEM' }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'part_done:0', value: first.value }] } as never, ctx));
+    expect(JSON.stringify(responses.at(-1)!.body)).toContain('파트 1/2 끝');
+    expect((await getOneOffOccurrence(db, id))?.status).not.toBe('done');
+    // "검수 완료": 파트가 있는 업무 하나면 파트 체크 창
+    responses = [];
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '검수 완료' }), ctx));
+    expect(JSON.stringify(responses.at(-1)!.body)).toContain('part_done:1');
   });
 
   it('falls back to a DM when the bot is not in the channel', async () => {

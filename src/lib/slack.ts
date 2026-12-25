@@ -538,16 +538,19 @@ export function whenLabel(input: Pick<TaskInput, 'kind' | 'startDate' | 'dueDate
 export function buildTaskMessage(opts: {
   taskId: number; title: string; when: string; assignees: string[]; createdBy: string; siteUrl: string;
   done?: { by: string; at: string } | null; hasParts?: boolean;
-  /** 파트 목록(이름 · 담당 · 끝냈는지) */
-  parts?: { title: string; assignee: string | null; done: boolean }[];
+  /** 파트 목록(이름 · 담당 · 끝냈는지). id 와 key 가 있으면 파트마다 체크 버튼 */
+  parts?: { id?: number; title: string; assignee: string | null; done: boolean }[];
+  key?: string;
   /** 이름 → 슬랙 계정. 있으면 이름 대신 @멘션(그 사람에게 슬랙 알림이 간다) */
   mentions?: Record<string, string>;
 }) {
   const name = (n: string) => (opts.mentions?.[n] ? `<@${opts.mentions[n]}>` : esc(n));
   const who = opts.assignees.length ? opts.assignees.map(name).join(', ') : '담당 없음';
   const head = opts.done ? `✅ ~${esc(opts.title)}~` : `📌 *${esc(opts.title)}*`;
+  const canPart = !!opts.key && !!opts.parts?.length && opts.parts.every((x) => x.id);
   const actions = opts.hasParts
-    ? [{ type: 'button', text: { type: 'plain_text', text: '열기' }, url: opts.siteUrl, action_id: 'task_open' }]
+    ? [...(canPart ? partButtons(opts.taskId, opts.key!, opts.parts as PartLine[], 'm') : []),
+      { type: 'button', text: { type: 'plain_text', text: '열기' }, url: opts.siteUrl, action_id: 'task_open' }]
     : opts.done
       ? [{ type: 'button', text: { type: 'plain_text', text: '되돌리기' }, action_id: 'task_undo', value: String(opts.taskId) },
         { type: 'button', text: { type: 'plain_text', text: '열기' }, url: opts.siteUrl, action_id: 'task_open' }]
@@ -567,10 +570,33 @@ export function buildTaskMessage(opts: {
       {
         type: 'context', elements: [{
           type: 'mrkdwn',
-          text: opts.done ? `${esc(opts.done.by)} 님이 ${opts.done.at}에 완료${opts.hasParts ? '(파트 모두 끝)' : ''} · ${esc(opts.createdBy)} 님이 등록` : `${esc(opts.createdBy)} 님이 업무로 등록했어요${opts.hasParts ? ' · 파트는 Team Task에서 체크해요' : ''}`,
+          text: opts.done ? `${esc(opts.done.by)} 님이 ${opts.done.at}에 완료${opts.hasParts ? '(파트 모두 끝)' : ''} · ${esc(opts.createdBy)} 님이 등록` : `${esc(opts.createdBy)} 님이 업무로 등록했어요${opts.hasParts ? (canPart ? ' · 파트를 끝내면 아래 버튼을 눌러 주세요' : ' · 파트는 Team Task에서 체크해요') : ''}`,
         }],
       },
       { type: 'actions', elements: actions },
+    ],
+  };
+}
+
+export type PartLine = { id: number; title: string; assignee: string | null; done: boolean };
+
+/** 파트마다 체크 버튼: value = 업무|날짜키|파트|어디서(m 업무 메시지, p 파트 창) */
+export function partButtons(taskId: number, key: string, parts: PartLine[], src: 'm' | 'p') {
+  return parts.slice(0, 24).map((x, i) => (x.done
+    ? { type: 'button', text: { type: 'plain_text', text: `↩ ${x.title}`.slice(0, 70) }, action_id: `part_undo:${i}`, value: `${taskId}|${key}|${x.id}|${src}` }
+    : { type: 'button', style: 'primary', text: { type: 'plain_text', text: `✓ ${x.title}`.slice(0, 70) }, action_id: `part_done:${i}`, value: `${taskId}|${key}|${x.id}|${src}` }));
+}
+
+/** 목록에서 [🧩 파트]를 누르면 뜨는 파트 체크 창 */
+export function buildPartsMessage(opts: { taskId: number; key: string; title: string; when: string; parts: PartLine[]; siteUrl: string; mentions?: Record<string, string> }) {
+  const name = (n: string) => (opts.mentions?.[n] ? `<@${opts.mentions[n]}>` : esc(n));
+  const done = opts.parts.filter((x) => x.done).length;
+  return {
+    text: `${opts.title} 파트`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `🧩 *${esc(opts.title)}* · ${opts.when} · 파트 ${done}/${opts.parts.length} 끝\n${opts.parts.map((x) => `${x.done ? '✅' : '◻️'} ${x.done ? `~${esc(x.title)}~` : esc(x.title)} · ${x.assignee ? name(x.assignee) : '담당 없음'}`).join('\n')}` } },
+      { type: 'actions', elements: partButtons(opts.taskId, opts.key, opts.parts, 'p') },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `끝낸 파트를 누르면 체크돼요. 파트를 다 끝내면 업무도 완료돼요 · <${opts.siteUrl}|Team Task 열기>` }] },
     ],
   };
 }
@@ -620,7 +646,7 @@ export function buildTaskList(opts: {
   const titles = opts.groups.flatMap((g) => g.items.map((x) => x.title));
   const short = (x: ListItem) => `${x.title}${x.when && titles.filter((t) => t === x.title).length > 1 ? ` ${x.when}` : ''}`.slice(0, 60);
   const button = (x: ListItem, i: number) => (x.parts
-    ? { type: 'button', text: { type: 'plain_text', text: `🔗 ${short(x)} (파트)` }, url: opts.siteUrl, action_id: `task_open:${i}` }
+    ? { type: 'button', text: { type: 'plain_text', text: `🧩 ${short(x)} 파트` }, action_id: `parts_open:${i}`, value: `${x.taskId}|${x.key}` }
     : x.done
       ? { type: 'button', text: { type: 'plain_text', text: `↩ ${short(x)} 되돌리기` }, action_id: `occ_undo:${i}`, value: `${opts.kind}|${x.taskId}|${x.key}` }
       : { type: 'button', style: 'primary', text: { type: 'plain_text', text: `✓ ${short(x)}` }, action_id: `occ_done:${i}`, value: `${opts.kind}|${x.taskId}|${x.key}` });

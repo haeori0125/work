@@ -9,12 +9,12 @@ import { listActiveMembers } from '@/lib/members';
 import type { AiIntent, Interpreter } from '@/lib/gemini';
 import { createRequest } from '@/lib/requests';
 import {
-  DM_HELP_TEXT, looksLikeQuestion, readCreateWords, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
+  DM_HELP_TEXT, looksLikeQuestion, readCreateWords, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildPartsMessage, type PartLine, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
 import { MORE_KINDS, answerMore, applyAssign, applyMove, applyOnsite, redrawMore } from './slack-more';
 import {
-  createTask, deleteTask, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
+  createTask, deleteTask, getDayOccurrences, getWeekGoals, setPartStatus, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
 } from '@/lib/tasks';
 import { addDays, formatDateLabel, formatKstTime, kstDate, weekStartOf } from '@/lib/time';
 
@@ -288,7 +288,7 @@ export function initialFromAi(ai: AiIntent, raw: string, today: string, members:
 
 /**
  * 이름으로 업무 끝내기: 오늘 할 일 + 지난 업무 중 아직 안 끝난 것에서 찾는다(내 것을 먼저).
- * 하나면 바로 완료, 여럿이면 골라 누르게, 파트가 있으면 사이트로
+ * 하나면 바로 완료, 여럿이면 골라 누르게, 파트가 있으면 파트 체크 창
  */
 async function finishByName(ctx: SlackCtx, slackUser: string, query: string): Promise<Record<string, unknown>> {
   const user = await findUserBySlack(ctx.db, slackUser);
@@ -310,9 +310,14 @@ async function finishByName(ctx: SlackCtx, slackUser: string, query: string): Pr
       groups: [{ label: '잘못 눌렀으면 되돌리기를 눌러요', items: [itemOf({ ...o, status: 'done' }, { when: whenOf(o) })] }],
     });
   }
+  // 파트가 있는 업무 하나: 파트 체크 창을 바로 보여 준다
+  if (found.length === 1) {
+    const m = await partsMessage(ctx, found[0].taskId, found[0].occurrenceKey);
+    if (m) return m;
+  }
   return buildTaskList({
     kind: 'd', siteUrl: ctx.siteUrl,
-    head: found.length === 1 ? '파트가 있는 업무라 Team Task에서 파트를 체크해 주세요' : `'${query}' 이(가) 들어간 업무가 ${found.length}개예요. 끝낸 걸 눌러 주세요`,
+    head: `'${query}' 이(가) 들어간 업무가 ${found.length}개예요. 끝낸 걸 눌러 주세요`,
     text: `'${query}' 업무 고르기`,
     groups: [{ label: '*남은 업무*', items: found.slice(0, 20).map((o) => itemOf(o, { when: whenOf(o) })) }],
   });
@@ -575,6 +580,17 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
       const value = act.value;
       return { reply: null, later: () => toggleListItem(p, value, act.action_id.startsWith('occ_done'), ctx) };
     }
+    if (act && /^part_(done|undo)(:|$)/.test(act.action_id) && act.value) {
+      const value = act.value;
+      return { reply: null, later: () => togglePart(p, value, act.action_id.startsWith('part_done'), ctx) };
+    }
+    if (act && /^parts_open(:|$)/.test(act.action_id) && act.value) {
+      const [id, key] = act.value.split('|');
+      return { reply: null, later: async () => {
+        const msg = await partsMessage(ctx, Number(id), key).catch(() => null);
+        if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: false, response_type: 'ephemeral', ...(msg ?? { text: '파트를 찾지 못했어요. Team Task에서 확인해 주세요.' }) });
+      } };
+    }
     if (act && (act.action_id === 'task_done' || act.action_id === 'task_undo')) {
       return { reply: null, later: () => toggleDone(p, Number(act.value), act.action_id === 'task_done', ctx) };
     }
@@ -625,7 +641,7 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
     const occ = await getOneOffOccurrence(ctx.db, taskId);
     const msg = buildTaskMessage({
       taskId, title: input.title, when: whenLabel(input), assignees: occ?.assignees.map((a) => a.name) ?? [],
-      createdBy: user.name, siteUrl: ctx.siteUrl, hasParts: !!occ?.parts.length, parts: partsOf(occ), mentions: await mentionsFor(ctx.db, occ),
+      createdBy: user.name, siteUrl: ctx.siteUrl, hasParts: !!occ?.parts.length, parts: partsOf(occ), key: occ?.occurrenceKey, mentions: await mentionsFor(ctx.db, occ),
     });
     // 채널에 올리고, 나중에 완료되면 고칠 수 있게 위치를 남긴다
     let posted = channel ? await ctx.slack.call('chat.postMessage', { channel, ...msg }) : { ok: false, error: 'no_channel' };
@@ -642,7 +658,40 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
   } catch (e) { await tellUser(ctx, channel, slackUser, errText(e)); }
 }
 
-const partsOf = (o: Occurrence | null) => o?.parts.map((x) => ({ title: x.title, assignee: x.assignee?.name ?? null, done: x.status === 'done' })) ?? [];
+const partsOf = (o: Occurrence | null) => o?.parts.map((x) => ({ id: x.id, title: x.title, assignee: x.assignee?.name ?? null, done: x.status === 'done' })) ?? [];
+
+/** 업무 하나의 그날(그 주) 모습 */
+async function findOccurrence(db: Db, taskId: number, key: string): Promise<Occurrence | null> {
+  const day = (await getDayOccurrences(db, key)).find((o) => o.taskId === taskId && o.occurrenceKey === key);
+  if (day) return day;
+  return (await getWeekGoals(db, weekStartOf(key))).find((o) => o.taskId === taskId && o.occurrenceKey === key) ?? null;
+}
+
+async function partsMessage(ctx: SlackCtx, taskId: number, key: string) {
+  const occ = await findOccurrence(ctx.db, taskId, key);
+  if (!occ || !occ.parts.length) return null;
+  return buildPartsMessage({ taskId, key, title: occ.title, when: whenLabel(occ), parts: partsOf(occ) as PartLine[], siteUrl: ctx.siteUrl, mentions: await mentionsFor(ctx.db, occ) });
+}
+
+/** 파트 체크·되돌리기: 파트 창이면 그 창을, 업무 메시지면 그 메시지를 다시 그린다 */
+async function togglePart(p: Payload, value: string, done: boolean, ctx: SlackCtx) {
+  const say = (text: string) => (p.response_url ? ctx.slack.respond(p.response_url, { ...ephemeral(text), replace_original: false }) : Promise.resolve());
+  try {
+    const [id, key, partId, src] = value.split('|');
+    const user = await findUserBySlack(ctx.db, p.user.id);
+    if (!user) { await say(NOT_LINKED); return; }
+    await setPartStatus(ctx.db, user.id, Number(partId), key, done ? 'done' : 'todo', ctx.now);
+    await syncSlackMessage(ctx, Number(id));
+    const msg = src === 'p' ? await partsMessage(ctx, Number(id), key) : await taskMessage(ctx, Number(id));
+    if (msg && p.response_url && !(src === 'm' && await isSlackTask(ctx, Number(id)))) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
+  } catch (e) { await say(errText(e)); }
+}
+
+/** 채널에 올린 업무 메시지가 있는 업무인지(있으면 syncSlackMessage 가 이미 고쳤다) */
+async function isSlackTask(ctx: SlackCtx, taskId: number) {
+  const [t] = await ctx.db.select({ ts: tasks.slackTs }).from(tasks).where(eq(tasks.id, taskId));
+  return !!t?.ts;
+}
 
 const keyOf = (o: Pick<Occurrence, 'kind' | 'startDate'>) => (o.kind === 'dated' ? o.startDate : weekStartOf(o.startDate));
 
@@ -653,7 +702,7 @@ async function toggleDone(p: Payload, taskId: number, done: boolean, ctx: SlackC
     if (!user) { await say(NOT_LINKED); return; }
     const occ = await getOneOffOccurrence(ctx.db, taskId);
     if (!occ) { await say('이 업무는 지워졌거나 찾을 수 없어요.'); return; }
-    if (occ.parts.length) { await say('파트가 있는 업무는 Team Task에서 파트마다 체크해 주세요.'); return; }
+    if (occ.parts.length) { await say('파트가 있는 업무는 메시지의 파트 버튼으로 하나씩 체크해 주세요.'); return; }
     await setStatus(ctx.db, user.id, taskId, keyOf(occ), done ? 'done' : 'todo', ctx.now);
     const msg = await taskMessage(ctx, taskId);
     if (msg && p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
@@ -668,7 +717,7 @@ async function taskMessage(ctx: SlackCtx, taskId: number) {
   const ch = occ.lastChange;
   return buildTaskMessage({
     taskId, title: occ.title, when: whenLabel(occ), assignees: occ.assignees.map((a) => a.name), createdBy: row?.by ?? '',
-    siteUrl: ctx.siteUrl, hasParts: occ.parts.length > 0, parts: partsOf(occ), mentions: await mentionsFor(ctx.db, occ),
+    siteUrl: ctx.siteUrl, hasParts: occ.parts.length > 0, parts: partsOf(occ), key: occ.occurrenceKey, mentions: await mentionsFor(ctx.db, occ),
     done: occ.status === 'done' && ch ? { by: ch.userName, at: `${Number(kstDate(ch.at).slice(5, 7))}/${Number(kstDate(ch.at).slice(8))} ${formatKstTime(ch.at)}` } : null,
   });
 }
