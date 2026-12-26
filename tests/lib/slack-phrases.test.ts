@@ -93,6 +93,10 @@ describe('parseCommand: 다양한 말투', () => {
     ['금요일 전체 할 일', 'day'],
     ['오늘 나의 할 일에 읽 현강용 교재 검수 추가해줘', 'create'],
     ['내일 민지 할 일에 회의 준비 넣어줘', 'create'],
+    ['12/31-1월 한달간 출근일정알려줘', 'lecture'],
+    ['1월 출근 일정', 'lecture'],
+    ['다음 달 출근', 'lecture'],
+    ['이번 달 내 출근', 'lecture'],
   ];
   it.each(cases)('%s → %s', (text, kind) => { expect(parseCommand(text).kind).toBe(kind); });
   it('keeps the original wording as the task title', () => {

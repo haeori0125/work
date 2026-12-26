@@ -542,4 +542,19 @@ describe('slack /task', () => {
     expect(shown).not.toContain('끝낸 검수');
     expect(shown).toContain('남은 할 일 1개');
   });
+
+  it('shows attendance over a range: "12/31-1월 한달간 출근 일정 알려줘"', async () => {
+    await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    responses = [];
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '12/31-1월 한달간 출근 일정 알려줘' }), ctx));
+    const shown = JSON.stringify(responses.at(-1)!.body);
+    expect(shown).toContain('12/31(목) ~ 1/31(일)');
+    expect(shown).toContain('12/31(목)');
+    expect(shown).toContain('1/28(목)');
+    responses = [];
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '1월 내 출근' }), ctx));
+    const mine = JSON.stringify(responses.at(-1)!.body);
+    expect(mine).toContain('민지 님 출근');
+    expect(mine).toContain('4번'); // 1월 목요일 강남점: 1/7 14 21 28
+  });
 });

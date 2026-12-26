@@ -5,7 +5,7 @@ import { users } from '@/db/schema';
 import { listActiveMembers } from '@/lib/members';
 import { getOnsiteDays, setChange } from '@/lib/onsite';
 import { SLOT_INFO } from '@/lib/onsite-shared';
-import { buildTaskList, isMe, parseCommand, resolveDay, type ListItem, type SlackCommand } from '@/lib/slack';
+import { buildTaskList, isMe, parseCommand, readRange, resolveDay, type ListItem, type SlackCommand } from '@/lib/slack';
 import { createRequest } from '@/lib/requests';
 import { findUserBySlack } from '@/lib/slack-link';
 import {
@@ -125,6 +125,10 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
         if (!user) return { text: NOT_LINKED_TEXT };
         personId = user.id; personName = user.name;
       }
+      if (cmd.range) {
+        const r = readRange(cmd.range, today);
+        if (r) return lectureRange(ctx, r.from, r.to, personId, personName, branch);
+      }
       if (cmd.when) {
         const date = cmd.when === '오늘' ? today : cmd.when === '내일' ? addDays(today, 1) : cmd.when === '모레' ? addDays(today, 2) : resolveDay(cmd.when, today);
         if (date) return dayLectures(ctx, date, personId, personName, branch);
@@ -235,6 +239,37 @@ async function lectureList(ctx: SlackCtx, offset: number, personId: number | nul
       { type: 'section', text: { type: 'mrkdwn', text: `🏫 *${name}* · ${formatDateLabel(monday)} ~ ${formatDateLabel(addDays(monday, 6))}` } },
       { type: 'section', text: { type: 'mrkdwn', text: body.slice(0, 2900) } },
       { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `/taskbot 수요일 강남 민지 대신 승하` · `/taskbot 이번 주 출근 나 빼 줘` 처럼 써 주세요.' }] },
+    ],
+  };
+}
+
+/** 기간 출근 일정(최대 두 달): 날짜마다 강의와 출근하는 사람 */
+async function lectureRange(ctx: SlackCtx, from: string, to: string, personId: number | null, personName: string, branch: string): Promise<Msg> {
+  const end = to > addDays(from, 62) ? addDays(from, 62) : to;
+  const days = (await getOnsiteDays(ctx.db, from, end))
+    .map((d) => ({ ...d, lectures: (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
+      .filter((l) => !branch || norm(l.title).includes(norm(branch)) || branchKeys(l.title).includes(norm(branch))) }))
+    .filter((d) => d.lectures.length);
+  const who = personId ? `${personName} 님 출근` : branch ? `${branch} 출근` : '현장 강의 출근';
+  const n = days.reduce((s, d) => s + d.lectures.length, 0);
+  const head = `🏫 *${who}* · ${formatDateLabel(from)} ~ ${formatDateLabel(end)} · ${n}번`;
+  if (!days.length) return { text: `${head}\n${personId ? '출근하는 현장 강의가 없어요.' : '현장 강의가 없어요.'}` };
+  // 사람 한 명이면 한 줄에 하루씩 짧게, 전체면 날짜마다 강의 줄
+  const lines = personId
+    ? days.map((d) => `• *${formatDateLabel(d.date)}* ${d.lectures.map((l) => `${SLOT_INFO[l.slot].label} ${l.title}`).join(', ')}`)
+    : days.map((d) => `*${formatDateLabel(d.date)}*\n${d.lectures.map(lectureLine).join('\n')}`);
+  const sections: string[] = [];
+  let cur = '';
+  for (const l of lines) {
+    if ((cur + '\n' + l).length > 2800) { sections.push(cur); cur = l; } else cur = cur ? `${cur}${personId ? '\n' : '\n\n'}${l}` : l;
+  }
+  if (cur) sections.push(cur);
+  return {
+    text: `🏫 ${who} ${formatDateLabel(from)} ~ ${formatDateLabel(end)}`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: head } },
+      ...sections.slice(0, 40).map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })),
+      ...(end < to ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: '두 달까지만 보여 줘요. 기간을 나눠서 물어봐 주세요.' }] }] : []),
     ],
   };
 }

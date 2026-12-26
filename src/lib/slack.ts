@@ -35,7 +35,7 @@ export type SlackCommand =
   | { kind: 'person'; name: string }
   | { kind: 'undo'; query: string }
   | { kind: 'doing'; query: string }
-  | { kind: 'lecture'; offset: number; mine: boolean; who?: string; when?: string }
+  | { kind: 'lecture'; offset: number; mine: boolean; who?: string; when?: string; range?: string }
   | { kind: 'onsite'; text: string }
   | { kind: 'assign'; text: string }
   | { kind: 'create'; title: string };
@@ -98,6 +98,13 @@ export function normalizeAsk(text: string): string {
 
 /** "남은 할 일", "안 끝난 거"면 이번 주 목록에서 끝낸 건 빼고 보여 준다 */
 export function parseCommand(text: string): SlackCommand {
+  // 기간 출근: "12/31-1월 한 달간 출근 일정", "1월 출근", "12/31~1/15 내 출근", "다음 달 민지 출근"
+  const rg = readRange(text, kstToday());
+  if (rg && /출근|강의|현장|근무|나와|나오/.test(text) && !/빼|대신|추가|넣어|바꿔|교체|제외/.test(text)) {
+    const rest = parseCommand0(`${text.replace(rg.match, ' ')} 이번 주`.replace(/\s+/g, ' ').trim());
+    const base = rest.kind === 'lecture' ? rest : { kind: 'lecture' as const, offset: 0, mine: isMe(text.replace(rg.match, ' ')) };
+    return { ...base, when: undefined, range: rg.match.trim() };
+  }
   const c = parseCommand0(text);
   if (c.kind === 'week' && /남은|남아|안\s*끝난|못\s*끝낸|미완료|아직\s*안/.test(text)) return { ...c, left: true };
   return c;
@@ -312,6 +319,51 @@ export function isMe(t: string): boolean {
 }
 
 /** "금요일", "다음 주 월요일", "12/26", "12월 26일", "2026-12-26" → 날짜. 모르면 null */
+const kstToday = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+const pad = (n: number) => String(n).padStart(2, '0');
+const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+/** 오늘 이후로 가장 가까운 그 달(지난 달이면 내년) */
+const yearOf = (m: number, today: string) => { const y = Number(today.slice(0, 4)), tm = Number(today.slice(5, 7)); return m < tm - 1 ? y + 1 : y; };
+
+/**
+ * 기간 말: "12/31-1/15", "12/31~15일", "12/31부터 1/15까지", "12/31-1월"(1월 말까지), "1월 (한 달)", "이번 달", "다음 달"
+ * match 는 글에서 그 부분(지우고 나머지를 읽으려고)
+ */
+export function readRange(raw: string, today: string): { from: string; to: string; match: string } | null {
+  const t = raw;
+  const y0 = Number(today.slice(0, 4)), m0 = Number(today.slice(5, 7));
+  const tail = '(?:\\s*(?:한\\s*달\\s*(?:간|동안)?|동안|간|전체|말|까지))*';
+  // M/D ~ (M/D | D일 | N월)
+  const a = t.match(new RegExp(`(\\d{1,2})\\s*[/.월]\\s*(\\d{1,2})\\s*일?\\s*(?:-|~|∼|부터)\\s*(?:(\\d{1,2})\\s*[/.]\\s*(\\d{1,2})|(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일|(\\d{1,2})\\s*일|(\\d{1,2})\\s*월(?!\\s*\\d))${tail}`));
+  if (a) {
+    const from = resolveDay(`${a[1]}/${a[2]}`, today);
+    if (!from) return null;
+    const fy = Number(from.slice(0, 4)), fm = Number(from.slice(5, 7));
+    let to: string | null = null;
+    if (a[3]) to = resolveDay(`${a[3]}/${a[4]}`, from);
+    else if (a[5]) to = resolveDay(`${a[5]}/${a[6]}`, from);
+    else if (a[7]) to = `${fy}-${pad(fm)}-${pad(Number(a[7]))}`;
+    else if (a[8]) { const m = Number(a[8]); const y = m < fm ? fy + 1 : fy; to = `${y}-${pad(m)}-${pad(lastDay(y, m))}`; }
+    if (!to || to < from) return null;
+    return { from, to, match: a[0] };
+  }
+  const rel = t.match(new RegExp(`(이번|다음|지난)\\s*달${tail}`));
+  if (rel) {
+    const k = rel[1] === '이번' ? 0 : rel[1] === '다음' ? 1 : -1;
+    const d = new Date(Date.UTC(y0, m0 - 1 + k, 1));
+    const y = d.getUTCFullYear(), m = d.getUTCMonth() + 1;
+    return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(lastDay(y, m))}`, match: rel[0] };
+  }
+  const mon = t.match(new RegExp(`(?:^|\\s)(\\d{1,2})\\s*월(?!\\s*\\d)${tail}`));
+  if (mon) {
+    const m = Number(mon[1]);
+    if (m < 1 || m > 12) return null;
+    const y = yearOf(m, today);
+    return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(lastDay(y, m))}`, match: mon[0] };
+  }
+  return null;
+}
+
 export function resolveDay(raw: string, today: string): string | null {
   const iso = raw.match(/(\d{4})-(\d{2})-(\d{2})/);
   if (iso) return iso[0];
