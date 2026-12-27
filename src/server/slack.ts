@@ -40,11 +40,14 @@ function errText(e: unknown): string {
 }
 
 // ── /taskbot 명령어 ──────────────────────────────────────────
+/** 묻고 답하는 말(목록·일정·상태 질문): 답은 물어본 사람에게만 보인다 */
+const ASK_KINDS = new Set(['help', 'chat', 'mine', 'team', 'week', 'day', 'overdue', 'deadline', 'person', 'lecture', 'info']);
+
 export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
   ctx.responseUrl = form.get('response_url') ?? '';
   const cmd = parseCommand(form.get('text') ?? '');
-  // 연결 코드는 남이 보면 안 되니 나에게만. 나머지는 채널에 질문을 올리고 스레드에 답한다
-  const secret = cmd.kind === 'link' || cmd.kind === 'unlink';
+  // 연결 코드와 묻는 말의 답은 나에게만. 나머지(등록·완료·바꾸기)는 채널에 올리고 스레드에 답한다
+  const secret = cmd.kind === 'link' || cmd.kind === 'unlink' || ASK_KINDS.has(cmd.kind);
   ctx.out = secret ? privateOut(ctx) : threadOut(ctx, form, cmd.kind === 'create' && !!ctx.interpret);
   const handled = commandInner(form, cmd, ctx);
   if (handled.later) {
@@ -427,18 +430,20 @@ function onMention(m: { bot: string; channel: string; user: string; text: string
     },
     opened: async () => {},
   };
-  if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT }); } };
-  // 연결·해제 답은 그 사람에게만(스레드 안, 다른 사람에게는 안 보이게)
-  if (cmd.kind === 'link' || cmd.kind === 'unlink') {
+  // 연결·해제와 묻는 말의 답은 그 사람에게만(스레드 안, 다른 사람에게는 안 보이게)
+  if (!m.text || cmd.kind === 'link' || cmd.kind === 'unlink' || ASK_KINDS.has(cmd.kind)) {
+    const thread = ctx.out;
     ctx.out = {
       start: async () => {},
       send: async (msg) => {
+        msg = JSON.parse(asMention(JSON.stringify(msg), m.bot)) as typeof msg;
         const r = await ctx.slack.call('chat.postEphemeral', { channel: m.channel, user: m.user, thread_ts: m.thread, ...msg });
-        if (!r.ok) console.warn(`[slack mention] 연결 답을 못 보냈어요: ${r.error}`);
+        if (!r.ok) { console.warn(`[slack mention] 나에게만 보이는 답을 못 보냈어요: ${r.error}`); await thread.send(msg); }
       },
       opened: async () => {},
     };
   }
+  if (!m.text || cmd.kind === 'help') return { reply: null, later: async () => { await ctx.out!.send({ text: HELP_TEXT }); } };
   let h: Handled;
   try { h = commandInner(form, cmd, ctx); } catch (e) { h = { reply: ephemeral(errText(e)) }; }
   const inner = h.later ?? (async () => { await ctx.out!.send({ text: (h.reply as { text?: string } | null)?.text ?? HELP_TEXT }); });
