@@ -344,20 +344,18 @@ describe('slack /task', () => {
     expect(await getOneOffOccurrence(db, id)).toBeNull();
   });
 
-  it('questions are answered only to the asker; register/change goes to the channel; link codes stay private', async () => {
+  it('posts the question in the channel for everyone and answers in its thread; link codes stay private', async () => {
     threads = true;
     await createTask(db, admin, { title: '오늘 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
-    // 묻는 말: 채널에 안 올리고 나에게만
-    await run(onCommand(cmd({ user_id: 'UMEM', text: '내 업무' }), ctx));
-    expect(calls).toEqual([]);
-    expect(responses.at(-1)!.body).toMatchObject({ response_type: 'ephemeral' });
-    expect(JSON.stringify(responses.at(-1)!.body)).toContain('오늘 검수');
-    // 처리하는 말(완료): 채널에 올리고 스레드에 답
-    calls = []; responses = [];
-    await run(onCommand(cmd({ user_id: 'UMEM', text: '검수 완료' }), ctx));
+    const h = onCommand(cmd({ user_id: 'UMEM', text: '내 업무' }), ctx);
+    expect(h.reply).toBeNull(); // '나에게만 보이는' 답은 없다
+    await run(h);
     expect(calls.map((c) => c.method)).toEqual(['chat.postMessage', 'chat.postMessage', 'chat.update']);
     expect(JSON.stringify(calls[0].body)).toContain('확인하는 중');
     expect(calls[1].body).toMatchObject({ channel: 'C1', thread_ts: '111.222' });
+    expect(JSON.stringify(calls[1].body)).toContain('오늘 검수');
+    expect(JSON.stringify(calls[2].body)).not.toContain('확인하는 중');
+    expect(responses).toEqual([]);
     // 등록 창이 열리면 질문 글은 지운다
     calls = [];
     await run(onCommand(cmd({ text: '모의고사 검수' }), ctx));
@@ -428,9 +426,8 @@ describe('slack /task', () => {
   it('answers @Team Task mentions in the thread like /task (no modal there: create gives a button)', async () => {
     await createTask(db, admin, { title: '오늘 검수', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-23', endDate: null, assigneeIds: [member] });
     const mention = (text: string) => run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UMEM', text: `<@UBOT> ${text}`, ts: '9.1', thread_ts: '5.5' } }, ctx));
-    // 묻는 말의 답: 그 사람에게만(스레드 안)
     await mention('내 업무');
-    expect(calls.at(-1)).toMatchObject({ method: 'chat.postEphemeral', body: { channel: 'C1', user: 'UMEM', thread_ts: '5.5' } });
+    expect(calls.at(-1)).toMatchObject({ method: 'chat.postMessage', body: { channel: 'C1', thread_ts: '5.5' } });
     expect(JSON.stringify(calls.at(-1)!.body)).toContain('오늘 검수');
     calls = [];
     await mention('모의고사 검수');
@@ -439,21 +436,26 @@ describe('slack /task', () => {
     // 목록 답 안의 `/task …` 안내도 멘션 형태로
     calls = [];
     await run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UMEM', text: '<@UBOT> 민지 출근', ts: '9.4' } }, ctx));
-    expect(JSON.stringify(calls.find((c) => c.method === 'chat.postEphemeral')!.body)).not.toContain('/task');
+    expect(JSON.stringify(calls.find((c) => c.method === 'chat.postMessage')!.body)).not.toContain('/task');
     // 멘션으로 연결: 답은 그 사람에게만(postEphemeral)
     calls = [];
     await run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UNEW', text: '<@UBOT> 연결 000000', ts: '9.1' } }, ctx));
     expect(calls.map((c) => c.method)).toEqual(['chat.postEphemeral']);
-    expect(calls[0].body).toMatchObject({ user: 'UNEW', thread_ts: '9.1' });
+    // 채널에 바로 쓴 글이면 채널에(댓글 없는 글의 스레드에는 안 보이니까), 스레드 안이면 그 스레드에
+    expect(calls[0].body).toMatchObject({ user: 'UNEW' });
+    expect(calls[0].body.thread_ts).toBeUndefined();
+    calls = [];
+    await run(onEvent({ type: 'event_callback', event: { type: 'app_mention', channel: 'C1', user: 'UNEW', text: '<@UBOT> 연결 000000', ts: '9.5', thread_ts: '5.5' } }, ctx));
+    expect(calls[0].body).toMatchObject({ user: 'UNEW', thread_ts: '5.5' });
     // 멘션 목록의 '앱' 쪽(<@B…>)으로 불러도: 채널 글로 받아서 답한다
     calls = [];
     ctx.slack = fake({ 'auth.test': { user_id: 'UBOT', bot_id: 'BBOT' } });
     await run(onEvent({ type: 'event_callback', event: { type: 'message', channel_type: 'group', channel: 'C1', user: 'UMEM', text: '<@BBOT> 내 업무', ts: '9.2' } }, ctx));
-    expect(calls.find((c) => c.method === 'chat.postEphemeral')!.body).toMatchObject({ thread_ts: '9.2' });
+    expect(calls.find((c) => c.method === 'chat.postMessage')!.body).toMatchObject({ thread_ts: '9.2' });
     // 봇 사용자로 부른 글은 app_mention 이 맡으니 여기선 무시(두 번 답하지 않게)
     calls = [];
     await run(onEvent({ type: 'event_callback', event: { type: 'message', channel_type: 'group', channel: 'C1', user: 'UMEM', text: '<@UBOT> <@BBOT> 내 업무', ts: '9.3' } }, ctx));
-    expect(calls.filter((c) => c.method === 'chat.postMessage' || c.method === 'chat.postEphemeral')).toEqual([]);
+    expect(calls.filter((c) => c.method === 'chat.postMessage')).toEqual([]);
     ctx.slack = fake();
     // 수정도 멘션으로: 버튼 → 누르면 창
     calls = [];

@@ -40,14 +40,11 @@ function errText(e: unknown): string {
 }
 
 // ── /taskbot 명령어 ──────────────────────────────────────────
-/** 묻고 답하는 말(목록·일정·상태 질문): 답은 물어본 사람에게만 보인다 */
-const ASK_KINDS = new Set(['help', 'chat', 'mine', 'team', 'week', 'day', 'overdue', 'deadline', 'person', 'lecture', 'info']);
-
 export function onCommand(form: URLSearchParams, ctx: SlackCtx): Handled {
   ctx.responseUrl = form.get('response_url') ?? '';
   const cmd = parseCommand(form.get('text') ?? '');
-  // 연결 코드와 묻는 말의 답은 나에게만. 나머지(등록·완료·바꾸기)는 채널에 올리고 스레드에 답한다
-  const secret = cmd.kind === 'link' || cmd.kind === 'unlink' || ASK_KINDS.has(cmd.kind);
+  // 연결 코드는 남이 보면 안 되니 나에게만. 나머지는 채널에 질문을 올리고 스레드에 답한다
+  const secret = cmd.kind === 'link' || cmd.kind === 'unlink';
   ctx.out = secret ? privateOut(ctx) : threadOut(ctx, form, cmd.kind === 'create' && !!ctx.interpret);
   const handled = commandInner(form, cmd, ctx);
   if (handled.later) {
@@ -339,7 +336,7 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
   if (body.type === 'event_callback') console.log(`[slack event] ${e?.type ?? '?'}${e?.channel_type ? ` · ${e.channel_type}` : ''}${e?.bot_id ? ' · 봇이 쓴 글(무시)' : ''}`);
   // 채널·스레드에서 봇을 @ 로 부르면: /taskbot 와 똑같이 알아듣고 그 스레드에 답한다(스레드에서는 / 명령어를 못 써서)
   if (body.type === 'event_callback' && e?.type === 'app_mention' && e.user && e.channel && !e.bot_id) {
-    return onMention({ bot: (e.text ?? '').match(/<@([A-Z0-9]+)>/)?.[1] ?? '', channel: e.channel, user: e.user, text: (e.text ?? '').replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: e.thread_ts ?? e.ts ?? '' }, ctx);
+    return onMention({ bot: (e.text ?? '').match(/<@([A-Z0-9]+)>/)?.[1] ?? '', channel: e.channel, user: e.user, text: (e.text ?? '').replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: e.thread_ts ?? e.ts ?? '', inThread: !!e.thread_ts && e.thread_ts !== e.ts }, ctx);
   }
   // 멘션 목록에서 '앱' 쪽 taskbot 을 고르면 슬랙이 app_mention 을 안 보낸다(<@B…> 로 붙는다).
   // 채널 글을 받아서 앱 번호로 부른 글도 멘션처럼 처리한다(봇 사용자로 부른 글은 app_mention 이 맡는다)
@@ -352,7 +349,7 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
         const me = await botIds(ctx);
         const text = ev.text ?? '';
         if (!me.botId || !text.includes(`<@${me.botId}>`) || (me.userId && text.includes(`<@${me.userId}>`))) return;
-        const h = onMention({ bot: me.userId, channel: ev.channel!, user: ev.user!, text: text.replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: ev.thread_ts ?? ev.ts ?? '' }, ctx);
+        const h = onMention({ bot: me.userId, channel: ev.channel!, user: ev.user!, text: text.replace(/<@[A-Z0-9]+>/g, ' ').trim(), thread: ev.thread_ts ?? ev.ts ?? '', inThread: !!ev.thread_ts && ev.thread_ts !== ev.ts }, ctx);
         await h.later?.();
       },
     };
@@ -416,7 +413,7 @@ function openButton(kind: 'edit' | 'delete', query: string, channel: string, lab
   };
 }
 
-function onMention(m: { bot: string; channel: string; user: string; text: string; thread: string }, ctx: SlackCtx): Handled {
+function onMention(m: { bot: string; channel: string; user: string; text: string; thread: string; inThread?: boolean }, ctx: SlackCtx): Handled {
   const cmd = parseCommand(m.text);
   const form = new URLSearchParams({ user_id: m.user, channel_id: m.channel, text: m.text });
   ctx.out = {
@@ -430,14 +427,15 @@ function onMention(m: { bot: string; channel: string; user: string; text: string
     },
     opened: async () => {},
   };
-  // 연결·해제와 묻는 말의 답은 그 사람에게만(스레드 안, 다른 사람에게는 안 보이게)
-  if (!m.text || cmd.kind === 'link' || cmd.kind === 'unlink' || ASK_KINDS.has(cmd.kind)) {
+  // 연결·해제 답은 그 사람에게만(다른 사람에게는 안 보이게)
+  if (cmd.kind === 'link' || cmd.kind === 'unlink') {
     const thread = ctx.out;
     ctx.out = {
       start: async () => {},
       send: async (msg) => {
         msg = JSON.parse(asMention(JSON.stringify(msg), m.bot)) as typeof msg;
-        const r = await ctx.slack.call('chat.postEphemeral', { channel: m.channel, user: m.user, thread_ts: m.thread, ...msg });
+        // 스레드 안에서 물었으면 그 스레드에, 채널에 바로 물었으면 채널에(댓글이 없는 글의 스레드에는 안 보인다)
+        const r = await ctx.slack.call('chat.postEphemeral', { channel: m.channel, user: m.user, ...(m.inThread ? { thread_ts: m.thread } : {}), ...msg });
         if (!r.ok) { console.warn(`[slack mention] 나에게만 보이는 답을 못 보냈어요: ${r.error}`); await thread.send(msg); }
       },
       opened: async () => {},
