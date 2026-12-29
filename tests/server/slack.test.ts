@@ -30,7 +30,7 @@ const fake = (overrides: Record<string, Record<string, unknown>> = {}): SlackCli
 const run = async (h: { reply: unknown; later?: () => Promise<void> }) => { await h.later?.(); return h.reply; };
 const cmd = (o: Record<string, string>) => new URLSearchParams({ user_id: 'UADMIN', channel_id: 'C1', trigger_id: 'T1', response_url: 'https://hooks.slack.com/x', text: '', ...o });
 const state = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { v }]));
-const submit = (user: string, values: Record<string, unknown>, meta = { channel: 'C1', asRequest: false }) => ({
+const submit = (user: string, values: Record<string, unknown>, meta: { channel: string; thread?: string; asRequest: boolean } = { channel: 'C1', asRequest: false }) => ({
   type: 'view_submission', user: { id: user }, view: { callback_id: 'task_create', private_metadata: JSON.stringify(meta), state: { values: state(values) } },
 });
 
