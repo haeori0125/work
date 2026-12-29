@@ -1334,3 +1334,6 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .slack-code { display: flex; flex-direction: column; gap: 8px; }
 .slack-line { display: flex; align-items: center; gap: 8px; }
 .slack-line code { flex: 1; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 16px; font-weight: 700; letter-spacing: .04em; }
+/* 달력 칸: 프로필 묶음 폭을 고정하고 왼쪽부터 채워서, 칸마다 프로필과 +N 위치가 줄 맞게 */
+.os-line .os-faces { width: 60px; justify-content: flex-start; }
+.os-line .os-more { min-width: 18px; }
