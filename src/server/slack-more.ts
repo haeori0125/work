@@ -726,7 +726,7 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<
       else if (added.length) changes.push(`• ${where}: *${added.join(', ')}* 추가`);
       else if (off.length) changes.push(`• ${where}: ${off.join(', ')} 빠짐`);
       const staff = l.staff.length ? l.staff.map((p) => (p.added ? `*${p.name}*` : p.name)).join(', ') : '출근 없음';
-      return `• ${slot(l.slot)} ${l.title} · ${staff}`;
+      return `• ${slot(l.slot)} ${l.title} | ${staff}`;
     }).join('\n')}`;
   });
   const sections: string[] = [];
@@ -735,7 +735,7 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<
     if ((cur + '\n\n' + l).length > 2800) { sections.push(cur); cur = l; } else cur = cur ? `${cur}\n\n${l}` : l;
   }
   if (cur) sections.push(cur);
-  if (changes.length) sections.push(`*✏️ 이번 주 바뀐 출근*\n${changes.join('\n')}`.slice(0, 2900));
+  if (changes.length) sections.push(`*🚩 이번 주 바뀐 출근*\n${changes.join('\n')}`.slice(0, 2900));
   return {
     count,
     msg: {
