@@ -1052,7 +1052,8 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .os-title-form input { padding: 6px 10px; }
 .os-k { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
 .os-line { gap: 4px; }
-.os-line .os-faces .mini-av + .mini-av, .os-line .os-faces > span + span { margin-left: -6px; }
+.os-line .os-faces > span:not(.os-more) + span:not(.os-more) { margin-left: 2px; }
+.os-line .os-more { margin-left: 3px; flex: none; }
 .os-line.empty { background: color-mix(in srgb, var(--soft) 45%, var(--surface)); box-shadow: inset 0 0 0 1px var(--line); }
 .os-unset { margin-left: auto; font-size: 11px; color: var(--muted); }
 @media (max-width: 760px) { .os-unset { display: none; } }
