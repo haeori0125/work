@@ -13,5 +13,5 @@ export type Person = { id: number; name: string };
 /** 강의: 지점명 · 요일(0=월) · 시간대 · 기간 · 기본 출근 */
 export type Lecture = { id: number; title: string; weekday: number; slot: Slot; startDate: string; endDate: string; staff: Person[] };
 export type Change = { id: number; lectureId: number; title: string; slot: Slot; date: string; user: Person; kind: 'off' | 'on'; note: string | null };
-export type DayLecture = { lectureId: number; title: string; slot: Slot; staff: (Person & { added: boolean })[]; off: (Person & { note: string | null })[] };
+export type DayLecture = { lectureId: number; title: string; slot: Slot; staff: (Person & { added: boolean; note?: string | null })[]; off: (Person & { note: string | null })[] };
 export type OnsiteDay = { date: string; lectures: DayLecture[] };

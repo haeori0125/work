@@ -12,7 +12,7 @@ import {
   DM_HELP_TEXT, looksLikeQuestion, readCreateWords, HELP_TEXT, MAX_PARTS, type ModalInitial, buildAssignedDM, buildDeleteConfirm, buildDigest, buildMorningPost, buildTaskList, type ListItem, buildPickModal, buildPartsMessage, type PartLine, buildTaskMessage, buildTaskModal, parseCommand, readTaskModal, whenLabel, type ModalMeta,
 } from '@/lib/slack';
 import { findUserBySlack, redeemLinkCode, unlinkSlack } from '@/lib/slack-link';
-import { MORE_KINDS, answerMore, applyAssign, applyMove, applyOnsite, redrawMore } from './slack-more';
+import { MORE_KINDS, answerMore, applyAssign, applyMove, applyOnsite, redrawMore, weeklyOnsiteMessage } from './slack-more';
 import {
   createTask, deleteTask, getDayOccurrences, getWeekGoals, setPartStatus, getOneOffOccurrence, getPastOccurrences, getTodayOccurrences, isMineToFinish, listTaskDefinitions, setStatus, updateTask, type Occurrence,
 } from '@/lib/tasks';
@@ -566,6 +566,18 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
           const msg = await applyAssign(ctx, p.user.id, value, async (t, before, actor) => { await notifyAssigned(ctx, t, before, actor); await syncSlackMessage(ctx, t); })
             .catch((e) => ({ text: errText(e) }));
           if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });
+        },
+      };
+    }
+    if (act && act.action_id === 'onsite_changes' && act.value) {
+      // 주간 출근 글의 [자세히 보기]: 변경사항을 누른 사람에게만
+      const [from, label] = act.value.split('|');
+      return {
+        reply: null,
+        later: async () => {
+          const { msg } = await weeklyOnsiteMessage(ctx, from, { changesOnly: true, label });
+          if (p.response_url) await ctx.slack.respond(p.response_url, { response_type: 'ephemeral', replace_original: false, ...msg });
+          else if (p.channel?.id) await ctx.slack.call('chat.postEphemeral', { channel: p.channel.id, user: p.user.id, ...msg });
         },
       };
     }

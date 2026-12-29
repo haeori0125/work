@@ -739,8 +739,10 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
   const lines = days.map((d) => {
     if (!d.lectures.length) return `*${formatDateLabel(d.date)}* 현장 강의 없음`;
     return `*${formatDateLabel(d.date)}*\n${d.lectures.map((l) => {
-      const added = l.staff.filter((p) => p.added).map((p) => p.name);
-      const off = l.off.map((p) => p.name);
+      // 사유가 있으면 이름 뒤 괄호로
+      const why = (p: { name: string; note?: string | null }) => (p.note?.trim() ? `${p.name}(${p.note.trim()})` : p.name);
+      const added = l.staff.filter((p) => p.added).map(why);
+      const off = l.off.map(why);
       const where = `${formatDateLabel(d.date)} ${slot(l.slot)} ${place(l.title)}`;
       if (added.length && off.length) changes.push(`• ${where}: ${off.join(', ')} → *${added.join(', ')}*`);
       else if (added.length) changes.push(`• ${where}: *${added.join(', ')}* 추가`);
@@ -749,24 +751,23 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
       return `• ${slot(l.slot)} ${place(l.title)} | ${staff}`;
     }).join('\n')}`;
   });
-  const sections: string[] = [];
-  let cur = '';
-  for (const l of lines) {
-    if ((cur + '\n\n' + l).length > 2800) { sections.push(cur); cur = l; } else cur = cur ? `${cur}\n\n${l}` : l;
-  }
-  if (cur) sections.push(cur);
+  const sec = (t: string) => ({ type: 'section', text: { type: 'mrkdwn', text: t.slice(0, 2900) } });
   if (opt.changesOnly) {
-    sections.length = 0;
-    sections.push(changes.length ? changes.join('\n').slice(0, 2900) : '출근 변경사항이 없어요. 원래 일정대로예요.');
-  } else if (changes.length) sections.push(`*🚩 출근 변경사항*\n${changes.join('\n')}`.slice(0, 2900));
+    return { count, msg: { text: `🚩 ${label} 출근 변경사항`, blocks: [sec(head), sec(changes.length ? changes.join('\n') : '출근 변경사항이 없어요. 원래 일정대로예요.')] } };
+  }
+  // 명단은 날마다 따로(긴 글이 슬랙에서 '자세히 보기'로 접히지 않게), 변경사항은 제목만 두고 버튼으로
   return {
     count,
     msg: {
       text: `🏫 ${label} 현장 강의 출근 ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`,
       blocks: [
-        { type: 'section', text: { type: 'mrkdwn', text: head } },
-        ...sections.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })),
-      ],
+        sec(head),
+        ...lines.map(sec),
+        ...(changes.length ? [{
+          type: 'section', text: { type: 'mrkdwn', text: `*🚩 출근 변경사항* ${changes.length}건` },
+          accessory: { type: 'button', text: { type: 'plain_text', text: '자세히 보기' }, action_id: 'onsite_changes', value: `${from}|${label}` },
+        }] : []),
+      ].slice(0, 50),
     },
   };
 }

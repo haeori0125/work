@@ -130,7 +130,7 @@ export async function getOnsiteDays(db: Db, from: string, to: string): Promise<O
           lectureId: l.id, title: l.title, slot: l.slot,
           staff: [
             ...l.staff.filter((p) => !offIds.has(p.id)).map((p) => ({ ...p, added: false })),
-            ...here.filter((c) => c.kind === 'on').map((c) => ({ ...c.user, added: true })),
+            ...here.filter((c) => c.kind === 'on').map((c) => ({ ...c.user, added: true, note: c.note })),
           ].sort(byName),
           off: here.filter((c) => c.kind === 'off').map((c) => ({ ...c.user, note: c.note })),
         };

@@ -587,7 +587,7 @@ describe('slack /task', () => {
     const lec = await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
     const lec2 = await createLecture(db, { title: '대치점', weekday: 4, slot: 'eve', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
     await setChange(db, admin, { lectureId: lec, date: '2026-12-24', userId: admin, kind: 'on' }, ctx.now); // 추가
-    await setChange(db, admin, { lectureId: lec2, date: '2026-12-25', userId: member, kind: 'off' }, ctx.now); // 빠짐
+    await setChange(db, admin, { lectureId: lec2, date: '2026-12-25', userId: member, kind: 'off', note: '병원' }, ctx.now); // 빠짐(사유)
     // ctx.now 는 12/23(수): 목요일이 아니면 안 올린다
     expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(false);
     expect(calls).toEqual([]);
@@ -601,9 +601,16 @@ describe('slack /task', () => {
     expect(body).toContain('현장 강의 없음');
     expect(body).not.toMatch(/\d+번/);
     expect(body).toContain('`오후` 강남 | 민지, *운영자*');
-    expect(body).toContain('🚩 출근 변경사항');
-    expect(body).toContain('12/24(목) `오후` 강남: *운영자* 추가');
-    expect(body).toContain('12/25(금) `저녁` 대치: 민지 빠짐');
+    // 변경사항은 제목만, [자세히 보기]를 누르면 누른 사람에게만
+    expect(body).toContain('*🚩 출근 변경사항* 2건');
+    expect(body).not.toContain('민지 빠짐');
+    const more = (calls[0].body.blocks as { accessory?: { action_id: string; value: string } }[]).find((b) => b.accessory?.action_id === 'onsite_changes')!.accessory!;
+    responses = [];
+    await run(onInteraction({ type: 'block_actions', user: { id: 'UMEM' }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'onsite_changes', value: more.value }] } as never, ctx));
+    const detail = JSON.stringify(responses.at(-1)!.body);
+    expect(detail).toContain('ephemeral');
+    expect(detail).toContain('12/24(목) `오후` 강남: *운영자* 추가');
+    expect(detail).toContain('12/25(금) `저녁` 대치: 민지(병원) 빠짐');
     expect(body).not.toContain('@taskbot');
     // @taskbot 출근 정리: 같은 모양, 물어볼 때는 월~일 한 주
     calls = []; responses = [];
