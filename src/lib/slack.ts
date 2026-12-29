@@ -36,6 +36,8 @@ export type SlackCommand =
   | { kind: 'undo'; query: string }
   | { kind: 'doing'; query: string }
   | { kind: 'lecture'; offset: number; mine: boolean; who?: string; when?: string; range?: string }
+  | { kind: 'onsiteWeek'; offset?: number; changes?: boolean }
+  | { kind: 'onsiteNext'; mine: boolean; who?: string }
   | { kind: 'onsite'; text: string }
   | { kind: 'assign'; text: string }
   | { kind: 'create'; title: string };
@@ -98,6 +100,19 @@ export function normalizeAsk(text: string): string {
 
 /** "남은 할 일", "안 끝난 거"면 이번 주 목록에서 끝낸 건 빼고 보여 준다 */
 export function parseCommand(text: string): SlackCommand {
+  // 목요일 행정업무 글과 같은 모양: "출근 정리", "주간 출근", "이번 주 출근 명단 정리"
+  {
+    const t0 = text.trim();
+    const wk = /다음\s*주|담주|차주/.test(t0) ? 1 : /지난\s*주|저번\s*주|전주/.test(t0) ? -1 : 0;
+    const change = /빼\s*(?:줘|주세요|자|기)|대신|넣어|바꿔\s*(?:줘|주세요)|교체해|제외해/.test(t0);
+    // 바뀐 출근만: "출근 바뀐 거", "이번 주 출근 변경", "빠진 사람", "추가된 사람"
+    if (!change && /(?:출근|강의|현장).*(?:바뀐|변경|변동)|(?:바뀐|변경된|변동된)\s*(?:출근|거|것|사람)|(?:빠진|추가된|대신\s*가는)\s*(?:사람|거|출근)/.test(t0)) return { kind: 'onsiteWeek', offset: wk, changes: true };
+    // 목요일 행정업무 글과 같은 모양: "출근 정리", "주간 출근", "이번 주 출근 명단 정리"
+    if (!change && /출근\s*(?:명단\s*)?(?:정리|요약|공지|표)|주간\s*출근|출근\s*(?:몇\s*번|횟수)/.test(t0)) return { kind: 'onsiteWeek', offset: wk };
+    // 다음 출근: "나 언제 출근해", "다음 출근 언제야", "민지 다음 출근"
+    const nx = t0.match(/^(?:(나|내|제|저)|([가-힣]{2,4}))?\s*(?:님|씨)?\s*(?:은|는|이|가|의)?\s*(?:(?:다음|담)\s*(?:출근|강의|현장)(?:\s*(?:언제(?:야|예요|지)?|며칠|일정))?|언제\s*(?:출근|나가|강의)(?:해|하지|야|예요)?|(?:출근|강의)\s*(?:언제|며칠)(?:야|예요|해|하지)?)\s*[?？]?$/);
+    if (nx && !/주|오늘|내일|모레|요일|\d/.test(t0)) return nx[2] && !/^(?:다음|이번|지난)$/.test(nx[2]) ? { kind: 'onsiteNext', mine: false, who: nx[2] } : { kind: 'onsiteNext', mine: true };
+  }
   // 기간 출근: "12/31-1월 한 달간 출근 일정", "1월 출근", "12/31~1/15 내 출근", "다음 달 민지 출근"
   const rg = readRange(text, kstToday());
   if (rg && /출근|강의|현장|근무|나와|나오/.test(text) && !/빼|대신|추가|넣어|바꿔|교체|제외/.test(text)) {
@@ -257,11 +272,13 @@ function parseCore(t: string): SlackCommand {
     const left = t
       .replace(/다음\s*주|담주|차주|지난\s*주|저번\s*주|이번\s*주|금주/g, ' ')
       .replace(/[월화수목금토일]요일|\d{1,2}\s*(?:[/.]|월)\s*\d{1,2}\s*일?|오늘|내일|모레/g, ' ')
-      .replace(/근무자|출근자|명단|누가\s*(?:나와|나오|가|와)(?:요)?|누구\s*(?:나와|나오|야|예요|지)?|나와(?:요)?|나오는\s*(?:사람|날)?|있어/g, ' ')
+      .replace(/근무자|출근자|명단|누가\s*(?:나와|나오|가|와|해|하지|출근해|출근하지)?(?:요)?|누구\s*(?:나와|나오|야|예요|지)?|나와(?:요)?|나오는\s*(?:사람|날)?|가는\s*사람|하는\s*사람|사람|있어|목록|리스트/g, ' ')
       .replace(/현장|강의|수업|일정|시간표|출근|근무|스케줄|좀|언제(?:야|예요|지|더라)?|며칠|무슨\s*요일|알려\s*(?:줘|주세요)?|보여\s*(?:줘|주세요)?|뭐\s*(?:있어|야)?|있어|해|하는\s*날|날|[?？!.~]/g, ' ')
       .replace(/(?:^|\s)(?:내|나|제|저|나의)(?=\s|$|는|가|의)/g, ' ')
       .replace(/\s+(?:은|는|이|가|의|님)(?=\s|$)/g, ' ')
       .trim();
+    // 사람·지점·날짜 없이 "이번 주 출근", "다음 주 누가 출근해": 목요일~수요일 한 주 명단
+    if (!left && !when && !mine) return { kind: 'onsiteWeek', offset: weekOffset };
     if (!left) return { kind: 'lecture', offset: weekOffset, mine, when };
     const name = left.match(/^([가-힣A-Za-z]{2,10})\s*(?:님|씨)?$/) ?? left.match(/^([가-힣A-Za-z]{2,10}?)\s*(?:님|씨)?\s*(?:의|은|는|이|가)$/);
     if (name) return { kind: 'lecture', offset: weekOffset, mine: false, who: name[1], when };

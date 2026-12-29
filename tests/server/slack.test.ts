@@ -407,8 +407,8 @@ describe('slack /task', () => {
     };
     const staff = async () => (await getOnsiteDays(db, '2026-12-24', '2026-12-24'))[0].lectures[0].staff.map((p) => p.name);
     // 출근 = 현장 강의 출근
-    expect((await plan('내 출근 언제야', 'UMEM')).text).toContain('민지 님 출근');
-    expect(JSON.stringify(await plan('이번 주 출근', 'UMEM'))).toContain('강남점');
+    expect((await plan('내 출근 언제야', 'UMEM')).text).toContain('민지 님 다음 출근');
+    expect(JSON.stringify(await plan('이번 주 출근', 'UMEM'))).toContain('`오후` 강남 | 민지');
     expect(JSON.stringify(await plan('김승하 출근', 'UMEM'))).toContain('출근하는 현장 강의가 없어요');
     // 관리자: 목요일 강남 민지 대신 승하
     const swap = await plan('목요일 강남 민지 대신 승하', 'UADMIN');
@@ -587,9 +587,14 @@ describe('slack /task', () => {
     expect(body).toContain('현장 강의 없음');
     expect(body).not.toMatch(/\d+번/);
     expect(body).toContain('`오후` 강남 | 민지, *운영자*');
-    expect(body).toContain('🚩 이번 주 바뀐 출근');
+    expect(body).toContain('🚩 출근 변경사항');
     expect(body).toContain('12/24(목) `오후` 강남: *운영자* 추가');
     expect(body).toContain('12/25(금) `저녁` 대치: 민지 빠짐');
     expect(body).not.toContain('@taskbot');
+    // @taskbot 출근 정리: 같은 모양으로 그 스레드에(오늘이 화요일이면 지난 목요일부터)
+    calls = []; responses = [];
+    ctx.now = at('2026-12-29T01:00:00Z'); // 12/29(화)
+    await run(onCommand(cmd({ user_id: 'UMEM', text: '출근 정리' }), ctx));
+    expect(JSON.stringify(responses.at(-1)?.body ?? calls.at(-1)?.body)).toContain('12/24(목) ~ 12/30(수)');
   });
 });

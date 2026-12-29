@@ -33,7 +33,7 @@ async function mentionsOf(ctx: SlackCtx, occs: Occurrence[]): Promise<Record<str
 }
 
 /** 이 파일이 맡는 명령인지 */
-export const MORE_KINDS = new Set(['info', 'move', 'handoff', 'assign', 'week', 'day', 'overdue', 'deadline', 'person', 'undo', 'doing', 'lecture', 'onsite']);
+export const MORE_KINDS = new Set(['info', 'move', 'handoff', 'assign', 'week', 'day', 'overdue', 'deadline', 'person', 'undo', 'doing', 'lecture', 'onsite', 'onsiteWeek', 'onsiteNext']);
 
 /**
  * 목록 질문에 답한다. 버튼을 누르면 같은 질문으로 다시 그리도록 kind 에 질문을 담는다('q:질문').
@@ -139,6 +139,24 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
       return planOnsite(ctx, user!, cmd.text);
     case 'assign':
       return planAssign(ctx, user!, cmd.text);
+    case 'onsiteWeek': {
+      // 가장 가까운 지난 목요일(오늘이 목요일이면 오늘)부터 수요일까지
+      const today = kstDate(ctx.now);
+      const thu = addDays(today, -((kstWeekday(today) - 3 + 7) % 7) + (cmd.offset ?? 0) * 7);
+      return (await weeklyOnsiteMessage(ctx, thu, { changesOnly: !!cmd.changes, label: cmd.offset === 1 ? '다음 주' : cmd.offset === -1 ? '지난주' : '이번 주' })).msg;
+    }
+    case 'onsiteNext': {
+      let id: number, name: string;
+      if (cmd.who) {
+        const p = findMember(await listActiveMembers(ctx.db), cmd.who);
+        if (!p) return { text: `'${cmd.who}' 님을 팀원에서 찾지 못했어요.` };
+        id = p.id; name = p.name;
+      } else {
+        if (!user) return { text: NOT_LINKED_TEXT };
+        id = user.id; name = user.name;
+      }
+      return nextOnsite(ctx, id, name);
+    }
     case 'info': {
       // "민지 마감 언제야"처럼 이름이 사람이면 그 사람 목록으로
       if (findMember(await listActiveMembers(ctx.db), cmd.query)) return answerMore(ctx, slackUser, { kind: 'person', name: cmd.query }, kind);
@@ -223,7 +241,9 @@ async function dayLectures(ctx: SlackCtx, date: string, personId: number | null,
 }
 
 async function lectureList(ctx: SlackCtx, offset: number, personId: number | null = null, personName = '', branch = ''): Promise<Msg> {
-  const monday = addDays(weekStartOf(kstDate(ctx.now)), offset * 7);
+  // 출근 한 주는 목요일~수요일
+  const today0 = kstDate(ctx.now);
+  const monday = addDays(today0, -((kstWeekday(today0) - 3 + 7) % 7) + offset * 7);
   const days = (await getOnsiteDays(ctx.db, monday, addDays(monday, 6)))
     .map((d) => ({ ...d, lectures: (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
       .filter((l) => !branch || norm(l.title).includes(norm(branch)) || branchKeys(l.title).includes(norm(branch))) }))
@@ -708,11 +728,12 @@ export async function planHandoff(ctx: SlackCtx, user: User, query: string, to: 
 
 // ── 매주 목요일: 이번 주(목~수) 현장 강의 출근 ───────────────────
 /** 목요일부터 다음 주 수요일까지 출근 명단. 강의가 없는 날도 '없음'으로 보여 준다 */
-export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<{ count: number; msg: Msg }> {
+export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { changesOnly?: boolean; label?: string } = {}): Promise<{ count: number; msg: Msg }> {
   const to = addDays(from, 6);
   const days = await getOnsiteDays(ctx.db, from, to);
   const count = days.reduce((s, d) => s + d.lectures.length, 0);
-  const head = `🏫 *이번 주 현장 강의 출근* · ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`;
+  const label = opt.label ?? '이번 주';
+  const head = `${opt.changesOnly ? '🚩' : '🏫'} *${label} ${opt.changesOnly ? '출근 변경사항' : '현장 강의 출근'}* · ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`;
   // 원래 일정에서 추가된 사람은 굵게, 아래 '바뀐 출근'에 추가·빠짐·교체를 따로 적는다
   const slot = (x: 'pm' | 'eve') => `\`${SLOT_INFO[x].label}\``;
   const place = (t: string) => t.trim().replace(/점$/, ''); // "강남점" → "강남"
@@ -736,11 +757,14 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<
     if ((cur + '\n\n' + l).length > 2800) { sections.push(cur); cur = l; } else cur = cur ? `${cur}\n\n${l}` : l;
   }
   if (cur) sections.push(cur);
-  if (changes.length) sections.push(`*🚩 이번 주 바뀐 출근*\n${changes.join('\n')}`.slice(0, 2900));
+  if (opt.changesOnly) {
+    sections.length = 0;
+    sections.push(changes.length ? changes.join('\n').slice(0, 2900) : '출근 변경사항이 없어요. 원래 일정대로예요.');
+  } else if (changes.length) sections.push(`*🚩 출근 변경사항*\n${changes.join('\n')}`.slice(0, 2900));
   return {
     count,
     msg: {
-      text: `🏫 이번 주 현장 강의 출근 ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`,
+      text: `🏫 ${label} 현장 강의 출근 ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`,
       blocks: [
         { type: 'section', text: { type: 'mrkdwn', text: head } },
         ...sections.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })),
@@ -757,4 +781,14 @@ export async function sendWeeklyOnsite(ctx: SlackCtx, channel: string, force = f
   const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
   if (!r.ok) console.error(`[slack weekly onsite] 못 올렸어요: ${r.error}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 그 채널에 초대해 주세요' : ''}`);
   return !!r.ok;
+}
+
+/** 다음 출근: 오늘부터 두 달 안에서 가까운 세 번 */
+async function nextOnsite(ctx: SlackCtx, personId: number, name: string): Promise<Msg> {
+  const today = kstDate(ctx.now);
+  const days = await getOnsiteDays(ctx.db, today, addDays(today, 60));
+  const hits = days.flatMap((d) => d.lectures.filter((l) => l.staff.some((p) => p.id === personId)).map((l) => ({ date: d.date, l })));
+  if (!hits.length) return { text: `🏫 *${name}* 님은 두 달 안에 잡힌 현장 강의 출근이 없어요.` };
+  const lines = hits.slice(0, 3).map(({ date, l }, i) => `${i === 0 ? '👉' : '•'} *${formatDateLabel(date)}*${date === today ? ' · 오늘' : ''} \`${SLOT_INFO[l.slot].label}\` ${l.title.trim().replace(/점$/, '')}${l.staff.find((p) => p.id === personId)?.added ? ' _(추가)_' : ''}`);
+  return { text: `🏫 ${name} 님 다음 출근`, blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `🏫 *${name} 님 다음 출근*\n${lines.join('\n')}` } }] };
 }
