@@ -1341,3 +1341,8 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .os-line:not(.empty) { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 4px; padding-right: 4px; }
 .os-line:not(.empty) .os-faces { width: 56px; margin-left: 0; justify-self: end; }
 @media (max-width: 760px) { .os-line:not(.empty) { display: flex; padding-right: 0; } }
+/* 프로필이 글자 기준선에 앉아 아래로 처지지 않게 가운데 맞춤 */
+.os-line:not(.empty) { align-items: center; }
+.os-faces { padding: 0; line-height: 1; }
+.os-faces > span { display: inline-flex; align-items: center; line-height: 0; }
+.os-faces > .os-more { line-height: 1; }
