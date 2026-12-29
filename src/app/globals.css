@@ -1337,3 +1337,7 @@ button.os-base-cell:hover { background: var(--surface-2); }
 /* 달력 칸: 프로필 묶음 폭을 고정하고 왼쪽부터 채워서, 칸마다 프로필과 +N 위치가 줄 맞게 */
 .os-line .os-faces { width: 60px; justify-content: flex-start; }
 .os-line .os-more { min-width: 18px; }
+/* 이름은 남는 자리, 프로필 묶음은 항상 칸 오른쪽 끝의 같은 폭 자리 */
+.os-line:not(.empty) { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: 4px; padding-right: 4px; }
+.os-line:not(.empty) .os-faces { width: 56px; margin-left: 0; justify-self: end; }
+@media (max-width: 760px) { .os-line:not(.empty) { display: flex; padding-right: 0; } }
