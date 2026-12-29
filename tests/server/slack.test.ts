@@ -601,14 +601,8 @@ describe('slack /task', () => {
     expect(body).toContain('현장 강의 없음');
     expect(body).not.toMatch(/\d+번/);
     expect(body).toContain('`오후` 강남 | 민지, *운영자*');
-    // 변경사항은 제목만, [자세히 보기]를 누르면 누른 사람에게만
-    expect(body).toContain('*🚩 출근 변경사항* 2건');
-    expect(body).not.toContain('민지 빠짐');
-    const more = (calls[0].body.blocks as { accessory?: { action_id: string; value: string } }[]).find((b) => b.accessory?.action_id === 'onsite_changes')!.accessory!;
-    calls = [];
-    await run(onInteraction({ type: 'block_actions', user: { id: 'UMEM' }, channel: { id: 'CADMIN' }, container: { channel_id: 'CADMIN', message_ts: '111.222' }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id: 'onsite_changes', value: more.value }] } as never, ctx));
-    expect(calls[0]).toMatchObject({ method: 'chat.postEphemeral', body: { channel: 'CADMIN', user: 'UMEM' } });
-    const detail = JSON.stringify(calls[0].body);
+    expect(body).toContain('🚩 출근 변경사항');
+    const detail = body;
     expect(detail).toContain('12/24(목) `오후` 강남: *운영자* 추가');
     expect(detail).toContain('12/25(금) `저녁` 대치: 민지(병원) 빠짐');
     expect(body).not.toContain('@taskbot');

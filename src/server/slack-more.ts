@@ -755,7 +755,7 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
   if (opt.changesOnly) {
     return { count, msg: { text: `🚩 ${label} 출근 변경사항`, blocks: [sec(head), sec(changes.length ? changes.join('\n') : '출근 변경사항이 없어요. 원래 일정대로예요.')] } };
   }
-  // 명단은 날마다 따로(긴 글이 슬랙에서 '자세히 보기'로 접히지 않게), 변경사항은 제목만 두고 버튼으로
+  // 명단은 날마다 따로(긴 글이 슬랙에서 접히지 않게), 맨 아래 출근 변경사항
   return {
     count,
     msg: {
@@ -763,10 +763,7 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
       blocks: [
         sec(head),
         ...lines.map(sec),
-        ...(changes.length ? [{
-          type: 'section', text: { type: 'mrkdwn', text: `*🚩 출근 변경사항* ${changes.length}건` },
-          accessory: { type: 'button', text: { type: 'plain_text', text: '자세히 보기' }, action_id: 'onsite_changes', value: `${from}|${label}` },
-        }] : []),
+        ...(changes.length ? [sec(`*🚩 출근 변경사항*\n${changes.join('\n')}`)] : []),
       ].slice(0, 50),
     },
   };
