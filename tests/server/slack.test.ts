@@ -8,6 +8,7 @@ import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
 import { notifyAssigned, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
 import { createLecture, getOnsiteDays } from '@/lib/onsite';
+import { sendWeeklyOnsite } from '@/server/slack-more';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
 
@@ -566,5 +567,21 @@ describe('slack /task', () => {
     const mine = JSON.stringify(responses.at(-1)!.body);
     expect(mine).toContain('민지 님 출근');
     expect(mine).toContain('4번'); // 1월 목요일 강남점: 1/7 14 21 28
+  });
+
+  it('on Thursdays posts this week (Thu~Wed) onsite staff to the admin channel; other days nothing', async () => {
+    await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    // ctx.now 는 12/23(수): 목요일이 아니면 안 올린다
+    expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(false);
+    expect(calls).toEqual([]);
+    ctx.now = at('2026-12-24T00:00:00Z'); // 12/24(목) 9시
+    expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(true);
+    const body = JSON.stringify(calls[0].body);
+    expect(calls[0].body.channel).toBe('CADMIN');
+    expect(body).toContain('12/24(목) ~ 12/30(수)');
+    expect(body).toContain('강남점');
+    expect(body).toContain('민지');
+    expect(body).toContain('현장 강의 없음');
+    expect(body).not.toMatch(/\d+번/);
   });
 });

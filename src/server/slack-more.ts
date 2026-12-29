@@ -705,3 +705,40 @@ export async function planHandoff(ctx: SlackCtx, user: User, query: string, to: 
   const line = from ? `• *${def.title.replace(/[<>&]/g, '')}*: ${fromName} → ${p.name}` : `• *${def.title.replace(/[<>&]/g, '')}*: ${p.name} 추가`;
   return confirmMsg('👥 *이렇게 넘길까요?*', [line + (def.repeat !== 'none' ? ' _(반복 업무: 모든 날에 적용)_' : '')], 'assign_apply', JSON.stringify([op]), user.role === 'admin');
 }
+
+// ── 매주 목요일: 이번 주(목~수) 현장 강의 출근 ───────────────────
+/** 목요일부터 다음 주 수요일까지 출근 명단. 강의가 없는 날도 '없음'으로 보여 준다 */
+export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<{ count: number; msg: Msg }> {
+  const to = addDays(from, 6);
+  const days = await getOnsiteDays(ctx.db, from, to);
+  const count = days.reduce((s, d) => s + d.lectures.length, 0);
+  const head = `🏫 *이번 주 현장 강의 출근* · ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`;
+  const lines = days.map((d) => (d.lectures.length ? `*${formatDateLabel(d.date)}*\n${d.lectures.map(lectureLine).join('\n')}` : `*${formatDateLabel(d.date)}* 현장 강의 없음`));
+  const sections: string[] = [];
+  let cur = '';
+  for (const l of lines) {
+    if ((cur + '\n\n' + l).length > 2800) { sections.push(cur); cur = l; } else cur = cur ? `${cur}\n\n${l}` : l;
+  }
+  if (cur) sections.push(cur);
+  return {
+    count,
+    msg: {
+      text: `🏫 이번 주 현장 강의 출근 ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`,
+      blocks: [
+        { type: 'section', text: { type: 'mrkdwn', text: head } },
+        ...sections.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })),
+        { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `@taskbot 1/2 강남 이현은 → 장은채` 처럼 불러 주세요.' }] },
+      ],
+    },
+  };
+}
+
+/** 목요일이면 행정업무 채널에 이번 주(목~수) 출근을 올린다. 올렸으면 true */
+export async function sendWeeklyOnsite(ctx: SlackCtx, channel: string, force = false): Promise<boolean> {
+  const today = kstDate(ctx.now);
+  if (!force && kstWeekday(today) !== 3) return false;
+  const { msg } = await weeklyOnsiteMessage(ctx, today);
+  const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
+  if (!r.ok) console.error(`[slack weekly onsite] 못 올렸어요: ${r.error}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 그 채널에 초대해 주세요' : ''}`);
+  return !!r.ok;
+}
