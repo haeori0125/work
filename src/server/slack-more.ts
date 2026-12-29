@@ -140,9 +140,9 @@ export async function answerMore(ctx: SlackCtx, slackUser: string, cmd: SlackCom
     case 'assign':
       return planAssign(ctx, user!, cmd.text);
     case 'onsiteWeek': {
-      // 가장 가까운 지난 목요일(오늘이 목요일이면 오늘)부터 수요일까지
+      // 물어볼 때의 한 주는 월요일~일요일 (목요일 행정업무 글만 목~수)
       const today = kstDate(ctx.now);
-      const thu = addDays(today, -((kstWeekday(today) - 3 + 7) % 7) + (cmd.offset ?? 0) * 7);
+      const thu = addDays(weekStartOf(today), (cmd.offset ?? 0) * 7);
       return (await weeklyOnsiteMessage(ctx, thu, { changesOnly: !!cmd.changes, label: cmd.offset === 1 ? '다음 주' : cmd.offset === -1 ? '지난주' : '이번 주' })).msg;
     }
     case 'onsiteNext': {
@@ -241,9 +241,7 @@ async function dayLectures(ctx: SlackCtx, date: string, personId: number | null,
 }
 
 async function lectureList(ctx: SlackCtx, offset: number, personId: number | null = null, personName = '', branch = ''): Promise<Msg> {
-  // 출근 한 주는 목요일~수요일
-  const today0 = kstDate(ctx.now);
-  const monday = addDays(today0, -((kstWeekday(today0) - 3 + 7) % 7) + offset * 7);
+  const monday = addDays(weekStartOf(kstDate(ctx.now)), offset * 7);
   const days = (await getOnsiteDays(ctx.db, monday, addDays(monday, 6)))
     .map((d) => ({ ...d, lectures: (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
       .filter((l) => !branch || norm(l.title).includes(norm(branch)) || branchKeys(l.title).includes(norm(branch))) }))

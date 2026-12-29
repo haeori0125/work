@@ -591,10 +591,10 @@ describe('slack /task', () => {
     expect(body).toContain('12/24(목) `오후` 강남: *운영자* 추가');
     expect(body).toContain('12/25(금) `저녁` 대치: 민지 빠짐');
     expect(body).not.toContain('@taskbot');
-    // @taskbot 출근 정리: 같은 모양으로 그 스레드에(오늘이 화요일이면 지난 목요일부터)
+    // @taskbot 출근 정리: 같은 모양, 물어볼 때는 월~일 한 주
     calls = []; responses = [];
     ctx.now = at('2026-12-29T01:00:00Z'); // 12/29(화)
     await run(onCommand(cmd({ user_id: 'UMEM', text: '출근 정리' }), ctx));
-    expect(JSON.stringify(responses.at(-1)?.body ?? calls.at(-1)?.body)).toContain('12/24(목) ~ 12/30(수)');
+    expect(JSON.stringify(responses.at(-1)?.body ?? calls.at(-1)?.body)).toContain('12/28(월) ~ 1/3(일)');
   });
 });
