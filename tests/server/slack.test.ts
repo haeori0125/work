@@ -268,6 +268,20 @@ describe('slack /task', () => {
     expect(text).toContain('*홍보물*   *마감*');
     expect(text).toContain('⏰ *지난 업무*  1');
     expect(text).toContain('*어제 못 한 것*   12/22(화)\n        <@UMEM>');
+
+    // 사이트에서 완료하면 아침 글을 다시 그린다(지난 업무에서 빠진다)
+    calls = [];
+    const [past] = (await listTaskDefinitions(db)).filter((d) => d.title === '어제 못 한 것');
+    await setStatus(db, member, past.id, '2026-12-22', 'done', ctx.now);
+    await syncSlackMessage(ctx, past.id);
+    const upd = calls.find((c) => c.method === 'chat.update')!;
+    expect(upd.body).toMatchObject({ channel: 'CGEN', ts: '111.222' });
+    expect(JSON.stringify(upd.body)).not.toContain('어제 못 한 것');
+    // 다음 날이 되면 예전 아침 글은 건드리지 않는다
+    calls = [];
+    ctx.now = at('2026-12-24T01:00:00Z');
+    await syncSlackMessage(ctx, past.id);
+    expect(calls.filter((c) => c.method === 'chat.update')).toEqual([]);
   });
 
   it('list buttons in the morning post and evening DM finish that occurrence and redraw the list', async () => {

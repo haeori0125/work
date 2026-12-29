@@ -176,6 +176,13 @@
       "when": 1798015317516,
       "tag": "0024_slack",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798522627923,
+      "tag": "0025_slack_posts",
+      "breakpoints": true
     }
   ]
 }

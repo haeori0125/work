@@ -2,7 +2,7 @@ import type { TaskDefinition } from '@/lib/tasks';
 // 슬랙에서 온 요청 처리: /taskbot 명령어, 등록 창 제출, 메시지의 완료 버튼.
 // 슬랙은 3초 안에 답을 받아야 해서, 바로 답할 것(reply)과 답한 뒤 할 일(later)을 나눠 돌려준다.
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
-import { taskAssignees, taskParts, tasks, users } from '@/db/schema';
+import { slackPosts, taskAssignees, taskParts, tasks, users } from '@/db/schema';
 import type { Db } from '@/db/types';
 import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
@@ -709,6 +709,7 @@ export async function snapshotTask(db: Db, taskId: number): Promise<TaskDefiniti
 
 /** 업무가 바뀌면: 슬랙에서 만든 업무의 메시지 스레드에 바뀐 점을 답글로 달고, 관련된 사람을 부른다 */
 export async function syncSlackMessage(ctx: SlackCtx, taskId: number): Promise<void> {
+  await redrawMorningPost(ctx).catch((e) => console.warn('[slack morning] 다시 그리기', e));
   const [t] = await ctx.db.select({ ch: tasks.slackChannel, ts: tasks.slackTs }).from(tasks).where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)));
   if (!t?.ch || !t.ts) return;
   const msg = await taskMessage(ctx, taskId);
@@ -903,7 +904,21 @@ export async function sendMorningPost(ctx: SlackCtx, channel: string): Promise<n
   if (!today && !past) { console.log('[slack morning] 오늘 할 일도 지난 업무도 없어서 안 올렸어요'); return 0; }
   const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
   console.log(r.ok ? `[slack morning] 오늘 ${today}개 · 지난 업무 ${past}개 올렸어요` : `[slack morning] 못 올렸어요: ${r.error}`);
+  // 나중에 사이트·슬랙에서 완료하면 이 글을 다시 그릴 수 있게 위치를 남긴다
+  if (r.ok && typeof r.channel === 'string' && typeof r.ts === 'string') {
+    const row = { channel: r.channel, ts: r.ts, day: kstDate(ctx.now) };
+    await ctx.db.insert(slackPosts).values({ key: 'morning', ...row }).onConflictDoUpdate({ target: slackPosts.key, set: row });
+  }
   return r.ok ? today + past : 0;
+}
+
+/** 오늘 아침 목록을 지금 상태로 다시 그린다(완료한 업무에 ✅) */
+export async function redrawMorningPost(ctx: SlackCtx): Promise<void> {
+  const [p] = await ctx.db.select().from(slackPosts).where(eq(slackPosts.key, 'morning'));
+  if (!p || p.day !== kstDate(ctx.now)) return;
+  const { msg } = await morningMessage(ctx);
+  const r = await ctx.slack.call('chat.update', { channel: p.channel, ts: p.ts, ...msg });
+  if (!r.ok) console.warn(`[slack morning] 다시 그리지 못했어요: ${r.error}`);
 }
 
 /** 목록의 [완료]/[되돌리기]: 그 회차만 바꾸고 목록을 다시 그린다 */

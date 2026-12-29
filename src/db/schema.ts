@@ -22,6 +22,14 @@ export const slackLinkCodes = pgTable('slack_link_codes', {
   expiresAt: ts('expires_at').notNull(),
 });
 
+/** 봇이 올린 정기 글의 위치(예: 아침 9시 목록). 사이트에서 완료하면 이 글을 다시 그린다 */
+export const slackPosts = pgTable('slack_posts', {
+  key: text('key').primaryKey(),
+  channel: text('channel').notNull(),
+  ts: text('ts').notNull(),
+  day: text('day').notNull(),
+});
+
 export const sessions = pgTable('sessions', {
   tokenHash: text('token_hash').primaryKey(),
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
