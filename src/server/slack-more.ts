@@ -713,13 +713,29 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<
   const days = await getOnsiteDays(ctx.db, from, to);
   const count = days.reduce((s, d) => s + d.lectures.length, 0);
   const head = `🏫 *이번 주 현장 강의 출근* · ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`;
-  const lines = days.map((d) => (d.lectures.length ? `*${formatDateLabel(d.date)}*\n${d.lectures.map(lectureLine).join('\n')}` : `*${formatDateLabel(d.date)}* 현장 강의 없음`));
+  // 원래 일정에서 추가된 사람은 굵게, 아래 '바뀐 출근'에 추가·빠짐·교체를 따로 적는다
+  const slot = (x: 'pm' | 'eve') => `\`${SLOT_INFO[x].label}\``;
+  const changes: string[] = [];
+  const lines = days.map((d) => {
+    if (!d.lectures.length) return `*${formatDateLabel(d.date)}* 현장 강의 없음`;
+    return `*${formatDateLabel(d.date)}*\n${d.lectures.map((l) => {
+      const added = l.staff.filter((p) => p.added).map((p) => p.name);
+      const off = l.off.map((p) => p.name);
+      const where = `${formatDateLabel(d.date)} ${slot(l.slot)} ${l.title}`;
+      if (added.length && off.length) changes.push(`• ${where}: ${off.join(', ')} → *${added.join(', ')}*`);
+      else if (added.length) changes.push(`• ${where}: *${added.join(', ')}* 추가`);
+      else if (off.length) changes.push(`• ${where}: ${off.join(', ')} 빠짐`);
+      const staff = l.staff.length ? l.staff.map((p) => (p.added ? `*${p.name}*` : p.name)).join(', ') : '출근 없음';
+      return `• ${slot(l.slot)} ${l.title} · ${staff}`;
+    }).join('\n')}`;
+  });
   const sections: string[] = [];
   let cur = '';
   for (const l of lines) {
     if ((cur + '\n\n' + l).length > 2800) { sections.push(cur); cur = l; } else cur = cur ? `${cur}\n\n${l}` : l;
   }
   if (cur) sections.push(cur);
+  if (changes.length) sections.push(`*✏️ 이번 주 바뀐 출근*\n${changes.join('\n')}`.slice(0, 2900));
   return {
     count,
     msg: {
@@ -727,7 +743,6 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<
       blocks: [
         { type: 'section', text: { type: 'mrkdwn', text: head } },
         ...sections.map((t) => ({ type: 'section', text: { type: 'mrkdwn', text: t } })),
-        { type: 'context', elements: [{ type: 'mrkdwn', text: '바꾸려면 `@taskbot 1/2 강남 이현은 → 장은채` 처럼 불러 주세요.' }] },
       ],
     },
   };

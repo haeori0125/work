@@ -7,7 +7,7 @@ import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
 import { notifyAssigned, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
-import { createLecture, getOnsiteDays } from '@/lib/onsite';
+import { createLecture, getOnsiteDays, setChange } from '@/lib/onsite';
 import { sendWeeklyOnsite } from '@/server/slack-more';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
@@ -570,7 +570,10 @@ describe('slack /task', () => {
   });
 
   it('on Thursdays posts this week (Thu~Wed) onsite staff to the admin channel; other days nothing', async () => {
-    await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    const lec = await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    const lec2 = await createLecture(db, { title: '대치점', weekday: 4, slot: 'eve', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    await setChange(db, admin, { lectureId: lec, date: '2026-12-24', userId: admin, kind: 'on' }, ctx.now); // 추가
+    await setChange(db, admin, { lectureId: lec2, date: '2026-12-25', userId: member, kind: 'off' }, ctx.now); // 빠짐
     // ctx.now 는 12/23(수): 목요일이 아니면 안 올린다
     expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(false);
     expect(calls).toEqual([]);
@@ -583,5 +586,10 @@ describe('slack /task', () => {
     expect(body).toContain('민지');
     expect(body).toContain('현장 강의 없음');
     expect(body).not.toMatch(/\d+번/);
+    expect(body).toContain('`오후` 강남점 · 민지, *운영자*');
+    expect(body).toContain('바뀐 출근');
+    expect(body).toContain('12/24(목) `오후` 강남점: *운영자* 추가');
+    expect(body).toContain('12/25(금) `저녁` 대치점: 민지 빠짐');
+    expect(body).not.toContain('@taskbot');
   });
 });
