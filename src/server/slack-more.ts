@@ -715,18 +715,19 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string): Promise<
   const head = `🏫 *이번 주 현장 강의 출근* · ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`;
   // 원래 일정에서 추가된 사람은 굵게, 아래 '바뀐 출근'에 추가·빠짐·교체를 따로 적는다
   const slot = (x: 'pm' | 'eve') => `\`${SLOT_INFO[x].label}\``;
+  const place = (t: string) => t.trim().replace(/점$/, ''); // "강남점" → "강남"
   const changes: string[] = [];
   const lines = days.map((d) => {
     if (!d.lectures.length) return `*${formatDateLabel(d.date)}* 현장 강의 없음`;
     return `*${formatDateLabel(d.date)}*\n${d.lectures.map((l) => {
       const added = l.staff.filter((p) => p.added).map((p) => p.name);
       const off = l.off.map((p) => p.name);
-      const where = `${formatDateLabel(d.date)} ${slot(l.slot)} ${l.title}`;
+      const where = `${formatDateLabel(d.date)} ${slot(l.slot)} ${place(l.title)}`;
       if (added.length && off.length) changes.push(`• ${where}: ${off.join(', ')} → *${added.join(', ')}*`);
       else if (added.length) changes.push(`• ${where}: *${added.join(', ')}* 추가`);
       else if (off.length) changes.push(`• ${where}: ${off.join(', ')} 빠짐`);
       const staff = l.staff.length ? l.staff.map((p) => (p.added ? `*${p.name}*` : p.name)).join(', ') : '출근 없음';
-      return `• ${slot(l.slot)} ${l.title} | ${staff}`;
+      return `• ${slot(l.slot)} ${place(l.title)} | ${staff}`;
     }).join('\n')}`;
   });
   const sections: string[] = [];

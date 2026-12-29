@@ -582,14 +582,14 @@ describe('slack /task', () => {
     const body = JSON.stringify(calls[0].body);
     expect(calls[0].body.channel).toBe('CADMIN');
     expect(body).toContain('12/24(목) ~ 12/30(수)');
-    expect(body).toContain('강남점');
+    expect(body).not.toContain('강남점');
     expect(body).toContain('민지');
     expect(body).toContain('현장 강의 없음');
     expect(body).not.toMatch(/\d+번/);
-    expect(body).toContain('`오후` 강남점 | 민지, *운영자*');
+    expect(body).toContain('`오후` 강남 | 민지, *운영자*');
     expect(body).toContain('🚩 이번 주 바뀐 출근');
-    expect(body).toContain('12/24(목) `오후` 강남점: *운영자* 추가');
-    expect(body).toContain('12/25(금) `저녁` 대치점: 민지 빠짐');
+    expect(body).toContain('12/24(목) `오후` 강남: *운영자* 추가');
+    expect(body).toContain('12/25(금) `저녁` 대치: 민지 빠짐');
     expect(body).not.toContain('@taskbot');
   });
 });
