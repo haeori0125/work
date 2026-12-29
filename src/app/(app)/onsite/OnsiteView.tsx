@@ -110,7 +110,7 @@ function CalendarView(p: ViewProps) {
                 {d.lectures.map((l) => (
                   <span key={l.lectureId} className={`os-line${l.staff.length ? '' : ' empty'}`}>
                     <span className="os-k">{l.title}</span>
-                    {l.staff.length ? <Faces people={l.staff} /> : <span className="os-unset">미배정</span>}
+                    {l.staff.length ? <Faces people={l.staff} max={3} /> : <span className="os-unset">미배정</span>}
                   </span>
                 ))}
               </button>
