@@ -14,7 +14,7 @@ import { parseTask } from './task-form';
 import { kstDate, kstDateTime } from '@/lib/time';
 import { requireActionAdmin, requireActionUser } from '@/server/session';
 import { assigneeIdsOf, snapshotTask } from '@/server/slack';
-import { notifyAssignedLater } from '@/server/slack-route';
+import { notifyAssignedLater, notifyCreatedLater } from '@/server/slack-route';
 import { runAction, type ActionResult } from './result';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
@@ -38,7 +38,7 @@ export async function saveTaskAction(_prev: ActionResult, form: FormData): Promi
       if (requestId) await getPendingRequest(db, requestId); // 이미 처리된 요청이면 업무를 만들지 않는다
       const taskId = await createTask(db, admin.id, input);
       if (requestId) await approveRequest(db, requestId, admin.id, taskId, new Date());
-      notifyAssignedLater(taskId, new Set(), admin.id);
+      notifyCreatedLater(taskId, admin.id); // 팀 채널에 업무 메시지(못 올리면 담당자 DM)
     }
     revalidatePath('/', 'layout');
     return requestId ? 'approved' : id ? 'edit' : 'new';

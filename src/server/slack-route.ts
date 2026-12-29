@@ -4,7 +4,7 @@ import { after } from 'next/server';
 import { getDb } from '@/db';
 import { geminiFromEnv } from '@/lib/gemini';
 import { verifySlackSignature } from '@/lib/slack';
-import { announceChange, notifyAssigned, siteUrlOf, slackFromEnv, syncSlackMessage, type Handled, type SlackCtx } from './slack';
+import { announceChange, notifyAssigned, postSiteTask, siteUrlOf, slackFromEnv, syncSlackMessage, type Handled, type SlackCtx } from './slack';
 import type { TaskDefinition } from '@/lib/tasks';
 
 export async function handleSlack(req: Request, run: (body: string, ctx: SlackCtx) => Handled): Promise<Response> {
@@ -58,6 +58,20 @@ export function notifyAssignedLater(taskId: number, before: Set<number>, actorId
       await notifyAssigned(ctx, taskId, before, actorId);
       await syncSlackMessage(ctx, taskId);
       await announceChange(ctx, taskId, snap, actorId);
+    } catch (e) { console.error('[slack notify]', e); }
+  });
+}
+
+/** 사이트에서 새 업무를 만든 뒤: 팀 채널에 업무 메시지 올리기(못 올리면 담당자 DM) */
+export function notifyCreatedLater(taskId: number, actorId: number): void {
+  if (!process.env.SLACK_BOT_TOKEN) return;
+  after(async () => {
+    try {
+      const slack = slackFromEnv();
+      if (!slack) return;
+      const h = await headers();
+      const siteUrl = process.env.SITE_URL || `https://${h.get('x-forwarded-host') ?? h.get('host') ?? ''}`;
+      await postSiteTask({ db: await getDb(), slack, now: new Date(), siteUrl }, taskId, actorId, process.env.SLACK_DAILY_CHANNEL?.trim());
     } catch (e) { console.error('[slack notify]', e); }
   });
 }

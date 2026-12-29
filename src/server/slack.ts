@@ -661,6 +661,27 @@ async function submitTask(slackUser: string, channel: string, input: Parameters<
   } catch (e) { await tellUser(ctx, channel, slackUser, errText(e)); }
 }
 
+/** 사이트에서 만든 업무도 팀 채널(SLACK_DAILY_CHANNEL)에 올린다. 못 올리면 담당자에게 DM */
+export async function postSiteTask(ctx: SlackCtx, taskId: number, actorId: number, channel: string | undefined): Promise<void> {
+  const def = await snapshotTask(ctx.db, taskId);
+  if (!def) return;
+  let inChannel = false;
+  if (channel) {
+    const occ = await getOneOffOccurrence(ctx.db, taskId);
+    const [actor] = await ctx.db.select({ name: users.name }).from(users).where(eq(users.id, actorId));
+    const msg = buildTaskMessage({
+      taskId, title: def.title, when: whenLabel(def), assignees: occ?.assignees.map((a) => a.name) ?? (await listActiveMembers(ctx.db)).filter((m) => def.assigneeIds.includes(m.id)).map((m) => m.name),
+      createdBy: actor?.name ?? '관리자', siteUrl: ctx.siteUrl, hasParts: !!occ?.parts.length, parts: partsOf(occ), key: occ?.occurrenceKey, mentions: await mentionsFor(ctx.db, occ),
+    });
+    const posted = await ctx.slack.call('chat.postMessage', { channel, ...msg });
+    if (posted.ok && typeof posted.channel === 'string' && typeof posted.ts === 'string') {
+      inChannel = true;
+      await ctx.db.update(tasks).set({ slackChannel: posted.channel, slackTs: posted.ts }).where(eq(tasks.id, taskId));
+    } else console.warn(`[slack notify] 새 업무를 채널에 못 올렸어요: ${posted.error}`);
+  }
+  if (!inChannel) await notifyAssigned(ctx, taskId, new Set(), actorId);
+}
+
 const partsOf = (o: Occurrence | null) => o?.parts.map((x) => ({ id: x.id, title: x.title, assignee: x.assignee?.name ?? null, done: x.status === 'done' })) ?? [];
 
 /** 업무 하나의 그날(그 주) 모습 */

@@ -5,7 +5,7 @@ import type { Db } from '@/db/types';
 import { listPendingRequests } from '@/lib/requests';
 import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
-import { notifyAssigned, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
+import { notifyAssigned, postSiteTask, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
 import { createLecture, getOnsiteDays } from '@/lib/onsite';
 import { createTestDb } from '../helpers/db';
@@ -561,5 +561,21 @@ describe('slack /task', () => {
     const mine = JSON.stringify(responses.at(-1)!.body);
     expect(mine).toContain('민지 님 출근');
     expect(mine).toContain('4번'); // 1월 목요일 강남점: 1/7 14 21 28
+  });
+
+  it('posts tasks made on the site to the team channel and remembers the message; DMs only when it cannot', async () => {
+    const id = await createTask(db, admin, { title: '사이트 업무', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [member] });
+    await postSiteTask(ctx, id, admin, 'CTEAM');
+    const post = calls.find((c) => c.method === 'chat.postMessage')!;
+    expect(post.body).toMatchObject({ channel: 'CTEAM' });
+    expect(JSON.stringify(post.body)).toContain('사이트 업무');
+    const [row] = await db.select({ ch: tasks.slackChannel, ts: tasks.slackTs }).from(tasks).where(eq(tasks.id, id));
+    expect(row.ch).toBeTruthy();
+    expect(row.ts).toBeTruthy();
+    // 채널이 없으면 담당자에게 DM
+    calls = [];
+    const id2 = await createTask(db, admin, { title: '채널 없음', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [member] });
+    await postSiteTask(ctx, id2, admin, undefined);
+    expect(calls.some((c) => c.method === 'chat.postMessage' && JSON.stringify(c.body).includes('채널 없음'))).toBe(true);
   });
 });
