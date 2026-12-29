@@ -5,7 +5,7 @@ import type { Db } from '@/db/types';
 import { listPendingRequests } from '@/lib/requests';
 import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
-import { notifyAssigned, postSiteTask, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
+import { notifyAssigned, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
 import { createLecture, getOnsiteDays } from '@/lib/onsite';
 import { createTestDb } from '../helpers/db';
@@ -64,7 +64,7 @@ describe('slack /task', () => {
     expect(body).toContain('open_create');
   });
 
-  it('opens the modal; admin creates a task, posts it to the channel and remembers where', async () => {
+  it('opens the modal; admin creates a task and is told privately (nothing in the channel)', async () => {
     await run(onCommand(cmd({ text: '모의고사 검수' }), ctx));
     expect(calls[0].method).toBe('views.open');
     const view = calls[0].body.view as { private_metadata: string; title: { text: string } };
@@ -75,11 +75,17 @@ describe('slack /task', () => {
       who: { selected_options: [{ value: String(member) }] },
     }) as never, ctx));
     expect(reply).toBeNull();
-    expect(calls.map((c) => c.method)).toEqual(['chat.postMessage']);
-    expect(calls[0].body.channel).toBe('C1');
+    expect(calls[0]).toMatchObject({ method: 'chat.postEphemeral', body: { channel: 'C1', user: 'UADMIN' } });
+    expect(String(calls[0].body.text)).toContain('등록했어요');
+    expect(calls.filter((c) => c.method === 'chat.postMessage' && c.body.channel === 'C1')).toEqual([]);
     const [t] = await db.select().from(tasks);
-    expect([t.title, t.startDate, t.slackChannel, t.slackTs]).toEqual(['모의고사 검수', '2026-12-24', 'C1', '111.222']);
+    expect([t.title, t.startDate, t.slackChannel, t.slackTs]).toEqual(['모의고사 검수', '2026-12-24', null, null]);
     expect((await getOneOffOccurrence(db, t.id))?.assignees.map((a) => a.name)).toEqual(['민지']);
+    // @taskbot 으로 물어본 스레드에서 등록하면: 그 스레드에만 '등록했어요'
+    calls = [];
+    await run(onInteraction(submit('UADMIN', { title: { value: '스레드 업무' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-24' } }, { channel: 'C1', thread: '5.5', asRequest: false }) as never, ctx));
+    expect(calls[0]).toMatchObject({ method: 'chat.postMessage', body: { channel: 'C1', thread_ts: '5.5' } });
+    expect(String(calls[0].body.text)).toContain('스레드 업무');
   });
 
   it('shows field errors without creating anything', async () => {
@@ -96,13 +102,10 @@ describe('slack /task', () => {
     expect(await db.select().from(tasks)).toEqual([]);
     const [r] = await listPendingRequests(db);
     expect([r.title, r.spec?.dueDate, r.requesterName]).toEqual(['자료 정리', '2026-12-25', '민지']);
-    // 채널 모두에게: 누가 어떤 업무를 승인 요청했는지
-    expect(calls[0].method).toBe('chat.postMessage');
-    expect(calls[0].body.channel).toBe('C1');
-    const shown = JSON.stringify(calls[0].body);
-    expect(shown).toContain('관리자 승인 요청');
-    expect(shown).toContain('자료 정리');
-    expect(shown).toContain('12/21(월) ~ 12/25(금)');
+    // 채널 본문에는 안 올리고 본인에게만
+    expect(calls[0]).toMatchObject({ method: 'chat.postEphemeral', body: { channel: 'C1', user: 'UMEM' } });
+    expect(String(calls[0].body.text)).toContain('자료 정리');
+    expect(String(calls[0].body.text)).toContain('요청을 보냈어요');
   });
 
   it('done and undo buttons check the task and redraw the message; app changes update slack too', async () => {
@@ -118,6 +121,7 @@ describe('slack /task', () => {
     expect((await getOneOffOccurrence(db, t.id))?.status).toBe('todo');
     // Team Task 화면에서 완료 → 슬랙 메시지 고치기
     calls = [];
+    await db.update(tasks).set({ slackChannel: 'C1', slackTs: '111.222' }).where(eq(tasks.id, t.id)); // 예전에 채널에 올린 업무
     await setStatus(db, admin, t.id, '2026-12-23', 'done', at('2026-12-23T03:00:00Z'));
     await syncSlackMessage(ctx, t.id);
     expect(calls[0]).toMatchObject({ method: 'chat.update', body: { channel: 'C1', ts: '111.222' } });
@@ -137,6 +141,10 @@ describe('slack /task', () => {
     }) as never, ctx));
     const [t] = await db.select().from(tasks);
     expect((await getOneOffOccurrence(db, t.id))?.parts.map((x) => [x.title, x.assignee?.name])).toEqual([['교육청', '민지']]);
+    // 예전에 채널에 올린 업무 메시지라면 파트가 보인다
+    calls = [];
+    await db.update(tasks).set({ slackChannel: 'C1', slackTs: '111.222' }).where(eq(tasks.id, t.id));
+    await syncSlackMessage(ctx, t.id);
     const posted = calls[0].body as { blocks: { type: string; text?: { text: string }; elements?: { action_id: string; value?: string }[] }[] };
     expect(posted.blocks[1].text!.text).toContain('교육청 · <@UMEM>');
     // 파트마다 체크 버튼
@@ -174,21 +182,18 @@ describe('slack /task', () => {
   });
 
   it('falls back to a DM when the bot is not in the channel', async () => {
-    ctx.slack = fake({ 'chat.postMessage': { ok: false, error: 'not_in_channel' } });
+    ctx.slack = fake({ 'chat.postEphemeral': { ok: false, error: 'not_in_channel' } });
     await run(onInteraction(submit('UADMIN', { title: { value: '검수' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-23' } }) as never, ctx));
     expect(calls.map((c) => c.body.channel)).toEqual(['C1', 'UADMIN']);
-    expect(await db.select({ ts: tasks.slackTs }).from(tasks).where(eq(tasks.title, '검수'))).toEqual([{ ts: null }]);
   });
 
-  it('mentions linked assignees in the channel message so slack notifies them', async () => {
+  it('tells linked assignees by DM (not in the channel)', async () => {
     await run(onInteraction(submit('UADMIN', {
       title: { value: '검수' }, kind: { selected_option: { value: 'dated' } }, date: { selected_date: '2026-12-23' },
       who: { selected_options: [{ value: String(member) }] },
     }) as never, ctx));
-    const text = ((calls[0].body.blocks as { text?: { text: string } }[])[0].text!.text);
-    expect(text).toContain('<@UMEM>');
-    // 채널에 올렸으니 DM은 따로 안 보낸다
-    expect(calls.filter((c) => c.method === 'chat.postMessage')).toHaveLength(1);
+    expect(calls.some((c) => c.method === 'chat.postMessage' && c.body.channel === 'UMEM' && JSON.stringify(c.body).includes('검수'))).toBe(true);
+    expect(calls.filter((c) => c.method === 'chat.postMessage' && c.body.channel === 'C1')).toEqual([]);
   });
 
   it('/task 수정: pick a task, edit it keeping part ids; members send an edit request', async () => {
@@ -504,15 +509,15 @@ describe('slack /task', () => {
     expect(JSON.stringify(mv)).toContain('12/25(금)');
     await press('move_apply', valueOf(mv, 'move_apply'));
     expect((await def()).startDate).toBe('2026-12-25');
-    // 메시지 스레드에 바뀐 점을 달고, 담당자를 부른다
-    expect(threadReplies().at(-1)).toContain('날짜: 12/24(목) → *12/25(금)*');
-    expect(threadReplies().at(-1)).toContain('<@UMEM>');
+    // 채널 메시지는 고치되, 스레드에 바뀐 점 답글은 안 단다
+    expect(calls.some((c) => c.method === 'chat.update' && c.body.ts === '111.222')).toBe(true);
+    expect(threadReplies()).toEqual([]);
     // 넘기기: 민지 → 운영자
     const ho = await say('검수 운영자한테 넘겨줘');
     expect(JSON.stringify(ho)).toContain('민지 → 운영자');
     await press('assign_apply', valueOf(ho, 'assign_apply'));
     expect((await def()).assigneeIds).toEqual([admin]);
-    expect(threadReplies().at(-1)).toContain('담당: 민지 → *운영자*');
+    expect(threadReplies()).toEqual([]);
     // 없는 업무 이름이면 묻기 답에서 못 찾았다고
     expect(JSON.stringify(await say('회계 누가 해?'))).toContain('못 찾았어요');
   });
@@ -561,21 +566,5 @@ describe('slack /task', () => {
     const mine = JSON.stringify(responses.at(-1)!.body);
     expect(mine).toContain('민지 님 출근');
     expect(mine).toContain('4번'); // 1월 목요일 강남점: 1/7 14 21 28
-  });
-
-  it('posts tasks made on the site to the team channel and remembers the message; DMs only when it cannot', async () => {
-    const id = await createTask(db, admin, { title: '사이트 업무', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [member] });
-    await postSiteTask(ctx, id, admin, 'CTEAM');
-    const post = calls.find((c) => c.method === 'chat.postMessage')!;
-    expect(post.body).toMatchObject({ channel: 'CTEAM' });
-    expect(JSON.stringify(post.body)).toContain('사이트 업무');
-    const [row] = await db.select({ ch: tasks.slackChannel, ts: tasks.slackTs }).from(tasks).where(eq(tasks.id, id));
-    expect(row.ch).toBeTruthy();
-    expect(row.ts).toBeTruthy();
-    // 채널이 없으면 담당자에게 DM
-    calls = [];
-    const id2 = await createTask(db, admin, { title: '채널 없음', description: null, kind: 'dated', repeat: 'none', weekdays: [], startDate: '2026-12-24', endDate: null, assigneeIds: [member] });
-    await postSiteTask(ctx, id2, admin, undefined);
-    expect(calls.some((c) => c.method === 'chat.postMessage' && JSON.stringify(c.body).includes('채널 없음'))).toBe(true);
   });
 });

@@ -431,7 +431,7 @@ export const HELP_TEXT = [
  * parts: 창에 보이는 파트 줄 수(파트 추가·빼기 버튼으로 바뀐다).
  * taskId가 있으면 그 업무 수정. partIds[i]는 i번째 파트 줄의 원래 파트(체크 기록을 지키려고)
  */
-export type ModalMeta = { channel: string; asRequest: boolean; parts?: number; taskId?: number; partIds?: number[] };
+export type ModalMeta = { channel: string; thread?: string; asRequest: boolean; parts?: number; taskId?: number; partIds?: number[] };
 export const MAX_PARTS = 10;
 
 /** 수정할 때 창에 미리 채울 내용 */
