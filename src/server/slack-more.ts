@@ -739,10 +739,11 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
   const lines = days.map((d) => {
     if (!d.lectures.length) return `*${formatDateLabel(d.date)}* 현장 강의 없음`;
     return `*${formatDateLabel(d.date)}*\n${d.lectures.map((l) => {
-      // 사유가 있으면 이름 뒤 괄호로
-      const why = (p: { name: string; note?: string | null }) => (p.note?.trim() ? `${p.name}(${p.note.trim()})` : p.name);
-      const added = l.staff.filter((p) => p.added).map(why);
-      const off = l.off.map(why);
+      // 사유가 있으면 이름 뒤 괄호로. 교체는 빠진 사람 쪽에만('대신 들어간 사람'에 같은 사유가 붙지 않게), 슬랙에서 바꾼 표시는 사유가 아니라 뺀다
+      const reason = (n?: string | null) => (n?.trim() && n.trim().toLowerCase() !== 'slack' ? n.trim() : '');
+      const why = (p: { name: string; note?: string | null }, show = true) => (show && reason(p.note) ? `${p.name}(${reason(p.note)})` : p.name);
+      const added = l.staff.filter((p) => p.added).map((p) => why(p, !l.off.length));
+      const off = l.off.map((p) => why(p));
       const where = `${formatDateLabel(d.date)} ${slot(l.slot)} ${place(l.title)}`;
       if (added.length && off.length) changes.push(`• ${where}: ${off.join(', ')} → *${added.join(', ')}*`);
       else if (added.length) changes.push(`• ${where}: *${added.join(', ')}* 추가`);

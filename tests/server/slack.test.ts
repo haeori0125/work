@@ -605,6 +605,16 @@ describe('slack /task', () => {
     const detail = body;
     expect(detail).toContain('12/24(목) `오후` 강남: *운영자* 추가');
     expect(detail).toContain('12/25(금) `저녁` 대치: 민지(병원) 빠짐');
+    // 교체: 사유는 빠진 사람에게만, 'Slack' 표시는 사유로 안 보인다
+    const lec3 = await createLecture(db, { title: '분당', weekday: 5, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    await setChange(db, admin, { lectureId: lec3, date: '2026-12-26', userId: member, kind: 'off', note: '학교 일정' }, ctx.now);
+    await setChange(db, admin, { lectureId: lec3, date: '2026-12-26', userId: admin, kind: 'on', note: '학교 일정' }, ctx.now);
+    await setChange(db, admin, { lectureId: lec2, date: '2026-12-25', userId: admin, kind: 'on', note: 'Slack' }, ctx.now);
+    calls = [];
+    expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(true);
+    const b2 = JSON.stringify(calls[0].body);
+    expect(b2).toContain('12/26(토) `오후` 분당: 민지(학교 일정) → *운영자*');
+    expect(b2).not.toContain('Slack');
     expect(body).not.toContain('@taskbot');
     // @taskbot 출근 정리: 같은 모양, 물어볼 때는 월~일 한 주
     calls = []; responses = [];
