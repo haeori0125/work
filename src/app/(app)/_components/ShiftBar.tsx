@@ -5,7 +5,7 @@ import { endShiftAction } from '@/app/actions/attendance';
 import { MiniAvatar } from '@/app/_ui/AvatarContext';
 
 /** 조교실(학생 관리) 사이트 */
-const STUDENTS_URL = 'https://team-sunduck.vercel.app/admin?tab=students';
+const STUDENTS_URL = 'https://sunduck-studyhub.vercel.app/admin';
 
 type Props = { name: string; dateLabel: string; firstIn: string | null; working: boolean };
 
