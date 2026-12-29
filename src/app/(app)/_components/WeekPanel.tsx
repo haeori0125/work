@@ -1,4 +1,5 @@
 'use client';
+import { useSlide } from '@/app/_ui/useSlide';
 
 import Link from 'next/link';
 import { useState, useTransition } from 'react';
@@ -37,6 +38,8 @@ function Tags({ o, showDue }: { o: OccurrenceView; showDue: boolean }) {
 }
 
 export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWeek, days: allDays, goals: allGoals, me, members, savedFilter, monthQuery = '' }: Props) {
+  const slideKey = allDays[0]?.date ?? rangeLabel;
+  const slide = useSlide(slideKey);
   const [saved, setSaved] = useState(savedFilter);
   const [filter, setFilter] = useState(savedFilter);
   const keep = (o: OccurrenceView) => matchesWeekFilter(o.assignees, filter);
@@ -71,7 +74,7 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
         </div>
         <WeekFilter members={members} filter={filter} saved={saved} onChange={setFilter} onSaved={setSaved} />
       </div>
-      <div className="week-wrap">
+      <div key={slideKey} className={`week-wrap${slide}`}>
         <div className="goals" aria-label="이번 주 업무">
           <span className="lbl">이번 주 업무</span>
           {goals.length === 0 && <span className="none">없음</span>}

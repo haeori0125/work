@@ -1,4 +1,5 @@
 'use client';
+import { useSlide } from '@/app/_ui/useSlide';
 
 import Link from 'next/link';
 import { useState } from 'react';
@@ -26,6 +27,8 @@ const MAX = 3;
 
 /** 전체 업무 달력: 칸마다 업무 이름 한 줄씩, 많으면 +n. 폰에서는 점만 보이고 날짜를 누르면 아래에 목록 */
 export function MonthPanel({ spans: allSpans, title, titleShort, prevHref, nextHref, thisHref, weekdays, days: allDays, today, me, members, savedFilter }: Props) {
+  const slideKey = allDays[Math.floor(allDays.length / 2)]?.date ?? title;
+  const slide = useSlide(slideKey);
   const [saved, setSaved] = useState(savedFilter);
   const [filter, setFilter] = useState(savedFilter);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -139,7 +142,7 @@ export function MonthPanel({ spans: allSpans, title, titleShort, prevHref, nextH
         <WeekFilter members={members} filter={filter} saved={saved} onChange={setFilter} onSaved={setSaved} />
       </div>
       <div className="mc">
-        <div className="mc-grid" role="grid" aria-label={title}>
+        <div key={slideKey} className={`mc-grid${slide}`} role="grid" aria-label={title}>
           {weekdays.map((w) => (
             <div key={w} className={`mc-wd${w === '일' ? ' sun' : ''}${w === '토' ? ' sat' : ''}`} role="columnheader">{w}</div>
           ))}

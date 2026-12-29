@@ -1,4 +1,5 @@
 'use client';
+import { useSlide } from '@/app/_ui/useSlide';
 
 import Link from 'next/link';
 import { useState, useTransition } from 'react';
@@ -83,6 +84,7 @@ function Faces({ people, max = 4 }: { people: { id: number; name: string; added?
 
 function CalendarView(p: ViewProps) {
   const { days, me, isAdmin } = p;
+  const slide = useSlide(p.month);
   const firstPick = days.find((d) => d.date === p.today)?.date ?? days.find((d) => d.inMonth)!.date;
   const [picked, setPicked] = useState(firstPick);
   const shown = days.some((d) => d.date === picked) ? picked : firstPick;
@@ -97,7 +99,7 @@ function CalendarView(p: ViewProps) {
         {!isAdmin && <span className="os-mine">이번 달 내 출근 <b>{myCount}회</b></span>}
       </div>
       <div className="os-layout">
-        <div className="mc-grid os-grid" role="grid" aria-label={p.monthTitle}>
+        <div key={p.month} className={`mc-grid os-grid${slide}`} role="grid" aria-label={p.monthTitle}>
           {p.weekdays.map((w) => <div key={w} className={`mc-wd${w === '일' ? ' sun' : w === '토' ? ' sat' : ''}`} role="columnheader">{w}</div>)}
           {days.map((d) => {
             const wd = kstWeekday(d.date);
