@@ -463,7 +463,7 @@ type Payload = {
   actions?: { action_id: string; value?: string }[];
   response_url?: string;
   channel?: { id: string };
-  container?: { channel_id?: string; message_ts?: string };
+  container?: { channel_id?: string; message_ts?: string; thread_ts?: string };
 };
 
 export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
@@ -576,8 +576,14 @@ export function onInteraction(p: Payload, ctx: SlackCtx): Handled {
         reply: null,
         later: async () => {
           const { msg } = await weeklyOnsiteMessage(ctx, from, { changesOnly: true, label });
+          // 누른 자리(스레드면 그 스레드)에 누른 사람에게만. 안 되면 response_url, 그래도 안 되면 DM
+          const channel = p.channel?.id ?? p.container?.channel_id;
+          const thread = p.container?.thread_ts;
+          const r = channel ? await ctx.slack.call('chat.postEphemeral', { channel, user: p.user.id, ...(thread ? { thread_ts: thread } : {}), ...msg }) : { ok: false, error: 'no_channel' };
+          if (r.ok) return;
+          console.warn(`[slack onsite] 변경사항을 못 보여 줬어요: ${r.error}`);
           if (p.response_url) await ctx.slack.respond(p.response_url, { response_type: 'ephemeral', replace_original: false, ...msg });
-          else if (p.channel?.id) await ctx.slack.call('chat.postEphemeral', { channel: p.channel.id, user: p.user.id, ...msg });
+          else await ctx.slack.call('chat.postMessage', { channel: p.user.id, ...msg });
         },
       };
     }

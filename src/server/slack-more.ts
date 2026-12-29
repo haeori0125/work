@@ -247,7 +247,7 @@ async function lectureList(ctx: SlackCtx, offset: number, personId: number | nul
       .filter((l) => !branch || norm(l.title).includes(norm(branch)) || branchKeys(l.title).includes(norm(branch))) }))
     .filter((d) => d.lectures.length);
   const week = offset === 1 ? '다음 주' : offset === -1 ? '지난주' : '이번 주';
-  const name = personId ? `${week} ${personName} 님 출근` : branch ? `${week} ${branch} 출근` : `${week} 현장 강의 출근`;
+  const name = personId ? `${week} ${personName} 님 출근` : branch ? `${week} ${branch} 출근` : `${week} 출근`;
   const body = days.length
     ? days.map((d) => `*${formatDateLabel(d.date)}*\n${d.lectures.map(lectureLine).join('\n')}`).join('\n\n')
     : personId ? '출근하는 현장 강의가 없어요.' : '현장 강의가 없어요.';
@@ -268,7 +268,7 @@ async function lectureRange(ctx: SlackCtx, from: string, to: string, personId: n
     .map((d) => ({ ...d, lectures: (personId ? d.lectures.filter((l) => l.staff.some((p) => p.id === personId)) : d.lectures)
       .filter((l) => !branch || norm(l.title).includes(norm(branch)) || branchKeys(l.title).includes(norm(branch))) }))
     .filter((d) => d.lectures.length);
-  const who = personId ? `${personName} 님 출근` : branch ? `${branch} 출근` : '현장 강의 출근';
+  const who = personId ? `${personName} 님 출근` : branch ? `${branch} 출근` : '출근';
   const n = days.reduce((s, d) => s + d.lectures.length, 0);
   const head = `🏫 *${who}* · ${formatDateLabel(from)} ~ ${formatDateLabel(end)} · ${n}번`;
   if (!days.length) return { text: `${head}\n${personId ? '출근하는 현장 강의가 없어요.' : '현장 강의가 없어요.'}` };
@@ -731,7 +731,7 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
   const days = await getOnsiteDays(ctx.db, from, to);
   const count = days.reduce((s, d) => s + d.lectures.length, 0);
   const label = opt.label ?? '이번 주';
-  const head = `${opt.changesOnly ? '🚩' : '🏫'} *${label} ${opt.changesOnly ? '출근 변경사항' : '현장 강의 출근'}* · ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`;
+  const head = `${opt.changesOnly ? '🚩' : '🏫'} *${label} ${opt.changesOnly ? '출근 변경사항' : '출근'}* · ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`;
   // 원래 일정에서 추가된 사람은 굵게, 아래 '바뀐 출근'에 추가·빠짐·교체를 따로 적는다
   const slot = (x: 'pm' | 'eve') => `\`${SLOT_INFO[x].label}\``;
   const place = (t: string) => t.trim().replace(/점$/, ''); // "강남점" → "강남"
@@ -759,7 +759,7 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
   return {
     count,
     msg: {
-      text: `🏫 ${label} 현장 강의 출근 ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`,
+      text: `🏫 ${label} 출근 ${formatDateLabel(from)} ~ ${formatDateLabel(to)}`,
       blocks: [
         sec(head),
         ...lines.map(sec),
