@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { endShiftAction } from '@/app/actions/attendance';
 import { MiniAvatar } from '@/app/_ui/AvatarContext';
 
@@ -13,9 +13,18 @@ export function ShiftBar({ name, dateLabel, firstIn, working }: Props) {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const leaving = useRef(false);
+  // 출근 중에 PC에서 창·탭을 닫으려 하면 브라우저 기본 확인창(문구는 브라우저가 정함)
+  useEffect(() => {
+    if (!working || !window.matchMedia('(pointer: fine)').matches) return;
+    const warn = (e: BeforeUnloadEvent) => { if (leaving.current) return; e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [working]);
   const out = () => start(async () => {
+    leaving.current = true;
     const res = await endShiftAction();
-    if (res?.error) { setError(res.error); setAsking(false); }
+    if (res?.error) { leaving.current = false; setError(res.error); setAsking(false); }
   });
   return (
     <div className="shift">
