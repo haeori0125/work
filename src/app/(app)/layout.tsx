@@ -7,7 +7,8 @@ import { formatKstTime, kstDate } from '@/lib/time';
 import { cookies } from 'next/headers';
 import { getPastOccurrences, isMineToFinish } from '@/lib/tasks';
 import { toOccurrenceView } from '@/lib/view';
-import { PAST_ALERT_COOKIE, requireUser } from '@/server/session';
+import { getCurrentUser, PAST_ALERT_COOKIE } from '@/server/session';
+import { LoginScreen } from '../(auth)/login/LoginScreen';
 import { PastAlert } from './_components/PastAlert';
 import { RefreshOnFocus } from './_components/RefreshOnFocus';
 import { ShiftBar } from './_components/ShiftBar';
@@ -19,7 +20,9 @@ import { encodeThemeCookie } from '@/lib/theme-cookie';
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const user = await requireUser();
+  // 로그인 전이면 다른 주소로 넘기지 않고 이 주소에서 바로 로그인 화면(노션·슬랙 링크 미리보기가 이름을 읽을 수 있게)
+  const user = await getCurrentUser();
+  if (!user) return <LoginScreen />;
   const now = new Date();
   const db = await getDb();
   // 로그인 직후면 내가 맡은 지난 업무(담당이거나, 아직 안 끝난 파트를 맡은 것)
