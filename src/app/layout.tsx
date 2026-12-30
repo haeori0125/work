@@ -8,7 +8,16 @@ import { decodeThemeCookie, THEME_COOKIE } from '@/lib/theme-cookie';
 import { ToastProvider } from './_ui/Toast';
 import './globals.css';
 
-export const metadata: Metadata = { title: 'Team Task', description: '함께 쓰는 업무 체크리스트' };
+// 링크를 붙이거나 멘션할 때(노션·슬랙·카톡 미리보기) 이름·설명·그림이 보이게 Open Graph도 같이
+const SITE = process.env.SITE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : 'http://localhost:3000');
+export const metadata: Metadata = {
+  metadataBase: new URL(SITE),
+  title: 'Team Task',
+  description: '함께 쓰는 업무 체크리스트',
+  applicationName: 'Team Task',
+  openGraph: { type: 'website', siteName: 'Team Task', title: 'Team Task', description: '함께 쓰는 업무 체크리스트', url: '/', locale: 'ko_KR', images: [{ url: '/icon.png', width: 256, height: 256, alt: 'Team Task' }] },
+  twitter: { card: 'summary', title: 'Team Task', description: '함께 쓰는 업무 체크리스트', images: ['/icon.png'] },
+};
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
