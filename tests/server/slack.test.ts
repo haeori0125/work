@@ -583,15 +583,16 @@ describe('slack /task', () => {
     expect(mine).toContain('4번'); // 1월 목요일 강남점: 1/7 14 21 28
   });
 
-  it('on Thursdays posts this week (Thu~Wed) onsite staff to the admin channel; other days nothing', async () => {
+  it('on Wednesday night posts the coming Thu~Wed onsite staff to the admin channel; other days nothing', async () => {
     const lec = await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
     const lec2 = await createLecture(db, { title: '대치점', weekday: 4, slot: 'eve', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
     await setChange(db, admin, { lectureId: lec, date: '2026-12-24', userId: admin, kind: 'on' }, ctx.now); // 추가
     await setChange(db, admin, { lectureId: lec2, date: '2026-12-25', userId: member, kind: 'off', note: '병원' }, ctx.now); // 빠짐(사유)
-    // ctx.now 는 12/23(수): 목요일이 아니면 안 올린다
+    // 수요일이 아니면 안 올린다
+    ctx.now = at('2026-12-22T13:00:00Z'); // 12/22(화) 밤 10시
     expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(false);
     expect(calls).toEqual([]);
-    ctx.now = at('2026-12-24T00:00:00Z'); // 12/24(목) 9시
+    ctx.now = at('2026-12-23T13:00:00Z'); // 12/23(수) 밤 10시 → 다음 날 목요일부터
     expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(true);
     const body = JSON.stringify(calls[0].body);
     expect(calls[0].body.channel).toBe('CADMIN');

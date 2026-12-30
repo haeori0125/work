@@ -771,10 +771,12 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
 }
 
 /** 목요일이면 행정업무 채널에 이번 주(목~수) 출근을 올린다. 올렸으면 true */
+/** 매주 수요일 밤 10시: 다음 날(목)부터 수요일까지 출근을 올린다. 수요일이 아니면 안 올림 */
 export async function sendWeeklyOnsite(ctx: SlackCtx, channel: string, force = false): Promise<boolean> {
   const today = kstDate(ctx.now);
-  if (!force && kstWeekday(today) !== 3) return false;
-  const { msg } = await weeklyOnsiteMessage(ctx, today);
+  if (!force && kstWeekday(today) !== 2) return false;
+  const thu = addDays(today, (3 - kstWeekday(today) + 7) % 7 || 7);
+  const { msg } = await weeklyOnsiteMessage(ctx, thu, { label: '이번 주' });
   const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
   if (!r.ok) console.error(`[slack weekly onsite] 못 올렸어요: ${r.error}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 그 채널에 초대해 주세요' : ''}`);
   return !!r.ok;
