@@ -14,8 +14,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE),
   title: 'Team Task',
   description: '함께 쓰는 업무 체크리스트',
-  applicationName: 'Team Task',
-  openGraph: { type: 'website', siteName: 'Team Task', title: 'Team Task', description: '함께 쓰는 업무 체크리스트', url: '/', locale: 'ko_KR', images: [{ url: '/icon.png', width: 256, height: 256, alt: 'Team Task' }] },
+  openGraph: { type: 'website', title: 'Team Task', description: '함께 쓰는 업무 체크리스트', url: '/', locale: 'ko_KR', images: [{ url: '/icon.png', width: 256, height: 256, alt: 'Team Task' }] },
   twitter: { card: 'summary', title: 'Team Task', description: '함께 쓰는 업무 체크리스트', images: ['/icon.png'] },
 };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
