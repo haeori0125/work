@@ -4,6 +4,7 @@ import { useOptimistic, useState, useTransition } from 'react';
 import { addOnsiteItemAction, deleteOnsiteItemAction, setOnsiteItemDoneAction } from '@/app/actions/onsite';
 import type { OnsiteItem, Slot } from '@/lib/onsite-shared';
 import { ITEM_TAGS } from '@/lib/onsite-shared';
+import { MiniAvatar } from '@/app/_ui/AvatarContext';
 import { useToast } from '@/app/_ui/Toast';
 
 
@@ -57,7 +58,7 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
             {rows ? (
               <>
                 <span className="osc-t" title={x.text}>{x.text}</span>
-                {isDone && x.done?.by ? <span className="osc-by">✓ {x.done.by}</span> : null}
+                {isDone && x.done?.by ? <span className="osc-by" title={`${x.done.by} 완료`}><MiniAvatar name={x.done.by} size={16} />{x.done.by}</span> : null}
               </>
             ) : (
               <>
@@ -77,7 +78,7 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
           </select>
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가" maxLength={100} aria-label="할 일 내용" autoFocus={adding} />
           <button className="btn small" disabled={pending || !text.trim()}>추가</button>
-          {adding && !editing && <button type="button" className="btn small" onClick={() => { setAdding(false); setText(''); }}>닫기</button>}
+          {adding && !editing && <button type="button" className="os-x" aria-label="닫기" title="닫기" onClick={() => { setAdding(false); setText(''); }}>✕</button>}
         </form>
       ) : canAdd && (
         <button type="button" className="osc-more" onClick={() => setAdding(true)}>+ 할 일 추가</button>

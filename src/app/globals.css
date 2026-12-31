@@ -1477,3 +1477,17 @@ button.os-base-cell:hover { background: var(--surface-2); }
 /* 오늘 패널: 선 없이, 칩 아래로 한 칸 들여서 하위처럼 */
 .osc.rows .osc-list li { border-top: 0; padding: 5px 0; }
 .osc.rows { padding-left: 14px; }
+/* 종류 표시: 같은 폭(글자가 줄 맞게), 각진 네모 */
+.osc-tag { width: 52px; text-align: center; padding: 1px 0; border-radius: 3px; box-sizing: border-box; }
+.osc.compact .osc-tag { width: 44px; padding: 0; border-radius: 2px; }
+.osc-add select { border-radius: 4px; }
+/* 체크한 사람: 프로필 + 이름 */
+.osc.rows .osc-by { display: inline-flex; align-items: center; gap: 4px; }
+/* 추가 줄: 드롭다운을 종류 표시 칸에 맞춰 시작, 각진 모양 */
+.osc.rows .osc-more, .osc.rows .osc-add { margin-left: 26px; }
+.osc-add { gap: 5px; }
+.osc-add select { width: 88px; padding-left: 8px; padding-right: 22px; border-radius: 3px; background-position: right 6px center; }
+.osc-add input { border-radius: 3px; }
+.osc-add .btn { border-radius: 3px; }
+.osc-add .os-x { flex: none; }
+.osc-add select { width: 94px; font-size: 12.5px; padding: 0 20px 0 7px; }
