@@ -10,11 +10,13 @@ export type Member = {
   role: 'member' | 'admin';
   status: 'pending' | 'active' | 'disabled';
   createdAt: Date;
+  /** 슬랙 계정을 연결했는지 */
+  slackLinked: boolean;
 };
 
 export function listMembers(db: Db): Promise<Member[]> {
   return db
-    .select({ id: users.id, name: users.name, role: users.role, status: users.status, createdAt: users.createdAt })
+    .select({ id: users.id, name: users.name, role: users.role, status: users.status, createdAt: users.createdAt, slackLinked: sql<boolean>`${users.slackUserId} is not null` })
     .from(users)
     .orderBy(sql`case when ${users.status} = 'pending' then 0 else 1 end`, asc(users.name));
 }

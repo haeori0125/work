@@ -28,6 +28,7 @@ export function MemberRow({ m, isMe }: { m: Member; isMe: boolean }) {
         {m.role === 'admin' && <span className="badge doing">관리자</span>}
         {m.status === 'pending' && <span className="badge todo">승인 대기</span>}
         {m.status === 'disabled' && <span className="badge warn">사용 중지</span>}
+        {m.status !== 'pending' && (m.slackLinked ? <span className="badge done">슬랙 연결됨</span> : <span className="badge">슬랙 미연결</span>)}
       </div>
       <div className="row">
         {m.status === 'pending' ? (

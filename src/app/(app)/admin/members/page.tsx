@@ -8,6 +8,7 @@ export default async function AdminMembersPage() {
   const members = await listMembers(await getDb());
   const pending = members.filter((m) => m.status === 'pending');
   const others = members.filter((m) => m.status !== 'pending');
+  const linked = others.filter((m) => m.status === 'active' && m.slackLinked).length;
   return (
     <>
       <section className="panel admin-card">
@@ -17,7 +18,7 @@ export default async function AdminMembersPage() {
         )}
       </section>
       <section className="panel admin-card">
-        <div className="panel-head"><h2>멤버 관리</h2><span className="spacer" /><span className="muted">{others.length}명</span></div>
+        <div className="panel-head"><h2>멤버 관리</h2><span className="spacer" /><span className="muted">{others.length}명 · 슬랙 연결 {linked}명</span></div>
         <ul className="list-card">{others.map((m) => <MemberRow key={m.id} m={m} isMe={m.id === me.id} />)}</ul>
       </section>
     </>
