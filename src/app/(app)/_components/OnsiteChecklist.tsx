@@ -28,6 +28,9 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [tag, setTag] = useState<string>(ITEM_TAGS[0]);
+  // '직접 입력'을 고르면 종류를 손으로 적는다
+  const [ownTag, setOwnTag] = useState<string | null>(null);
+  const tagValue = ownTag !== null ? ownTag.trim() : tag;
   const [text, setText] = useState('');
   const toast = useToast();
   // 체크는 누르자마자 바뀌고 저장은 뒤에서
@@ -72,10 +75,18 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
         ); })}
       </ul>
       {showForm ? (
-        <form className="osc-add" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; run(() => addOnsiteItemAction({ date, slot, kind: 'task', text, tag }), '추가했습니다'); setText(''); }}>
-          <select value={tag} onChange={(e) => setTag(e.target.value)} aria-label="종류">
-            {ITEM_TAGS.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
+        <form className="osc-add" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; run(() => addOnsiteItemAction({ date, slot, kind: 'task', text, tag: tagValue || null }), '추가했습니다'); setText(''); }}>
+          {ownTag === null ? (
+            <select value={tag} aria-label="종류" onChange={(e) => { if (e.target.value === '__own') setOwnTag(''); else setTag(e.target.value); }}>
+              {ITEM_TAGS.map((t) => <option key={t} value={t}>{t}</option>)}
+              <option value="__own">직접 입력</option>
+            </select>
+          ) : (
+            <span className="osc-own">
+              <input value={ownTag} onChange={(e) => setOwnTag(e.target.value)} placeholder="종류" maxLength={8} aria-label="종류 직접 입력" autoFocus />
+              <button type="button" className="os-x" aria-label="종류 목록으로" title="목록에서 고르기" onClick={() => setOwnTag(null)}>✕</button>
+            </span>
+          )}
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가" maxLength={100} aria-label="할 일 내용" autoFocus={adding} />
           <button className="btn small" disabled={pending || !text.trim()}>추가</button>
           {adding && !editing && <button type="button" className="os-x" aria-label="닫기" title="닫기" onClick={() => { setAdding(false); setText(''); }}>✕</button>}

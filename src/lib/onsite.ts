@@ -3,7 +3,6 @@ import { onsiteItems, onsiteLectureChanges, onsiteLectures, onsiteLectureStaff, 
 import type { Db } from '@/db/types';
 import { AppError } from './errors';
 import type { Change, Lecture, OnsiteDay, OnsiteItem, Slot } from './onsite-shared';
-import { ITEM_TAGS } from './onsite-shared';
 import { addDays, kstWeekday } from './time';
 
 export { ITEM_TAGS, SLOTS, SLOT_INFO, WEEKDAYS } from './onsite-shared';
@@ -171,7 +170,8 @@ export async function setItemDone(db: Db, user: { id: number; role: string }, it
 export async function addItem(db: Db, input: { date: string; slot: string; kind: string; text: string; tag?: string | null }, now: Date): Promise<number> {
   const text = input.text.trim();
   const tag = input.tag?.trim() || null;
-  if (tag && !(ITEM_TAGS as readonly string[]).includes(tag)) throw new AppError('invalid', '종류가 올바르지 않습니다');
+  // 목록에 없는 종류도 직접 적을 수 있다(짧게)
+  if (tag && tag.length > 8) throw new AppError('invalid', '종류는 8자 이하로 적어 주세요');
   if (!isDate(input.date)) throw new AppError('invalid', '날짜가 올바르지 않습니다');
   if (!isSlot(input.slot)) throw new AppError('invalid', '시간대가 올바르지 않습니다');
   if (input.kind !== 'task' && input.kind !== 'test') throw new AppError('invalid', '종류가 올바르지 않습니다');
