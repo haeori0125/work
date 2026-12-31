@@ -1532,3 +1532,8 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .osc-add > .os-x { flex: none; width: 24px; height: 24px; margin-left: -2px; }
 .osc-own { width: 72px; }
 .osc-own input { width: 100%; padding: 0 20px 0 9px; font-size: 12px; font-weight: 600; }
+/* 폰 달력: 지점명이 칸 밖으로 나가지 않게(가운데, 넘치면 …) */
+@media (max-width: 760px) {
+  .os-line, .os-line:not(.empty) { padding: 2px 3px; justify-content: center; }
+  .os-line .os-k { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+}

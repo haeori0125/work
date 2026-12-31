@@ -291,9 +291,9 @@ describe('slack /task', () => {
     expect(await sendMorningPost(ctx, 'CGEN')).toBe(1); // 할 일이 없어도 현장 강의가 있으면 올린다
     const text = JSON.stringify(calls[0].body);
     expect(text).toContain('오늘 현장 강의');
-    expect(text).toContain('`저녁` 강남 | <@UMEM>');
-    expect(text).toContain('▫️ HUMAN 1호 - WEEK ①');
-    expect(text).toContain('▫️ *단어 시험* 필요필수 1-150');
+    expect(text).toContain('*강남*  `저녁`\\n<@UMEM>');
+    expect(text).toContain('⬜  HUMAN 1호 - WEEK ①');
+    expect(text).toContain('⬜  `단어 시험`  필요필수 1-150');
   });
 
   it('list buttons in the morning post and evening DM finish that occurrence and redraw the list', async () => {

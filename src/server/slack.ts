@@ -934,15 +934,20 @@ async function morningMessage(ctx: SlackCtx, date?: string) {
   // 오늘 현장 강의 출근(하위 할 일과 함께)을 할 일 목록 위에
   if (lectures.length) {
     const tag = (n: string) => (mentionOf[n] ? `<@${mentionOf[n]}>` : n);
-    const body = lectures.map((l) => {
-      const head = `• \`${SLOT_INFO[l.slot].label}\` ${l.title.trim().replace(/점$/, '')} | ${l.staff.length ? l.staff.map((p) => tag(p.name)).join(', ') : '출근 없음'}`;
-      const sub = l.items.map((x) => `        ${x.done ? '✅' : '▫️'} ${x.tag ? `*${x.tag}* ` : x.kind === 'test' ? '*단어 시험* ' : ''}${x.text}`);
-      return [head, ...sub].join('\n');
-    }).join('\n');
+    const md = (text: string) => ({ type: 'section', text: { type: 'mrkdwn', text: text.slice(0, 2900) } });
+    const lecBlocks = lectures.flatMap((l) => {
+      const head = `*${l.title.trim().replace(/점$/, '')}*  \`${SLOT_INFO[l.slot].label}\`\n${l.staff.length ? l.staff.map((p) => tag(p.name)).join('  ') : '출근 없음'}`;
+      const list = l.items.map((x) => {
+        const kind = x.tag ?? (x.kind === 'test' ? '단어 시험' : '');
+        const text = x.done ? `~${x.text}~` : x.text;
+        return `${x.done ? '✅' : '⬜'}  ${kind ? `\`${kind}\`  ` : ''}${text}`;
+      });
+      return [md(head), ...(list.length ? [md(list.join('\n'))] : [])];
+    });
     const blocks = (msg as { blocks: Record<string, unknown>[] }).blocks;
     const at = blocks.findIndex((b) => JSON.stringify(b).includes('📌'));
-    const block = { type: 'section', text: { type: 'mrkdwn', text: `🏫 *오늘 현장 강의*  ${lectures.length}\n${body}`.slice(0, 2900) } };
-    blocks.splice(at < 0 ? blocks.length : at, 0, block, { type: 'divider' });
+    const block = md(`🏫 *오늘 현장 강의*  ${lectures.length}`);
+    blocks.splice(at < 0 ? blocks.length : at, 0, block, ...lecBlocks, { type: 'divider' });
   }
   return { today: items.length + lectures.length, past: past.length, msg };
 }
