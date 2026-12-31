@@ -1491,3 +1491,21 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .osc-add .btn { border-radius: 3px; }
 .osc-add .os-x { flex: none; }
 .osc-add select { width: 94px; font-size: 12.5px; padding: 0 20px 0 7px; }
+/* 종류 표시: 모두 같은 색, 글자와 세로 가운데 맞춤 */
+.osc-tag, .osc-tag.test { color: var(--muted); background: color-mix(in srgb, var(--line) 55%, var(--surface)); }
+.osc-tag { display: inline-flex; align-items: center; justify-content: center; height: 20px; line-height: 1; padding: 0; }
+.osc.compact .osc-tag { height: 16px; }
+.osc-list li { align-items: center; }
+.osc-t { line-height: 20px; }
+.osc.compact .osc-t { line-height: 16px; }
+.osc.rows .osc-by { line-height: 1; }
+/* 칩과 첫 할 일 사이 여유 */
+.p-today .mo-lec { gap: 6px; }
+.my-onsite.compact .mo-lec.open { gap: 5px; }
+/* 위클리에서 칩을 눌러 할 일을 펼칠 때 */
+@keyframes osc-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.my-onsite.compact .mo-lec.open .osc { animation: osc-open .2s ease-out; }
+.mo-chip[aria-expanded] { transition: background .15s; }
+@media (prefers-reduced-motion: reduce) { .my-onsite.compact .mo-lec.open .osc { animation: none; } }
+.osc-tag { padding-top: 2px; }
+.osc.compact .osc-tag { padding-top: 1px; }
