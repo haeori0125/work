@@ -1,7 +1,7 @@
 'use client';
 
 import { useOptimistic, useState, useTransition } from 'react';
-import { addOnsiteItemAction, deleteOnsiteItemAction, setOnsiteItemDoneAction } from '@/app/actions/onsite';
+import { addOnsiteItemAction, deleteOnsiteItemAction, setOnsiteItemDoneAction, updateOnsiteItemAction } from '@/app/actions/onsite';
 import type { OnsiteItem, Slot } from '@/lib/onsite-shared';
 import { ITEM_TAGS } from '@/lib/onsite-shared';
 import { MiniAvatar } from '@/app/_ui/AvatarContext';
@@ -32,6 +32,16 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
   const [ownTag, setOwnTag] = useState<string | null>(null);
   const tagValue = ownTag !== null ? ownTag.trim() : tag;
   const [text, setText] = useState('');
+  // 할 일을 누르면 수정·삭제·취소 메뉴, 수정은 그 줄에서 바로 고친다
+  const [menu, setMenu] = useState<number | null>(null);
+  const [edit, setEdit] = useState<{ id: number; text: string; tag: string } | null>(null);
+  const saveEdit = () => {
+    if (!edit) return;
+    const it = items.find((x) => x.id === edit.id);
+    const e = edit; setEdit(null);
+    if (!e.text.trim() || (it && it.text === e.text.trim() && (it.tag ?? '') === e.tag.trim())) return;
+    run(() => updateOnsiteItemAction(e.id, { text: e.text, tag: e.tag || null }), '고쳤습니다');
+  };
   const toast = useToast();
   // 체크는 누르자마자 바뀌고 저장은 뒤에서
   const [optDone, setOptDone] = useOptimistic<Record<number, boolean>, [number, boolean]>({}, (m, [id, v]) => ({ ...m, [id]: v }));
@@ -57,20 +67,29 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
               aria-pressed={isDone} aria-label={`${x.kind === 'test' ? '시험 ' : ''}${x.text} ${isDone ? '완료 취소' : '완료'}`}
               title={canCheck ? (isDone ? `${x.done?.by ?? ''} 완료 · 누르면 취소` : '완료로 체크') : '그날 출근하는 사람만 체크할 수 있어요'}
               onClick={() => toggle(x.id, !isDone)} />
-            {(x.tag ?? (x.kind === 'test' ? '단어 시험' : null)) && <span className={`osc-tag${x.kind === 'test' || x.tag === '단어 시험' ? ' test' : ''}`}>{x.tag ?? '단어 시험'}</span>}
-            {rows ? (
-              <>
-                <span className="osc-t" title={x.text}>{x.text}</span>
-                {isDone && x.done?.by ? <span className="osc-by" title={`${x.done.by} 완료`}><MiniAvatar name={x.done.by} size={16} />{x.done.by}</span> : null}
-              </>
+            {edit?.id !== x.id && (x.tag ?? (x.kind === 'test' ? '단어 시험' : null)) && <span className={`osc-tag${x.kind === 'test' || x.tag === '단어 시험' ? ' test' : ''}`}>{x.tag ?? '단어 시험'}</span>}
+            {edit?.id === x.id ? (
+              <form className="osc-edit" onSubmit={(ev) => { ev.preventDefault(); saveEdit(); }}>
+                <input className="osc-edit-tag" value={edit.tag} onChange={(ev) => setEdit({ ...edit, tag: ev.target.value })} maxLength={8} placeholder="종류" aria-label="종류" />
+                <input value={edit.text} onChange={(ev) => setEdit({ ...edit, text: ev.target.value })} maxLength={100} aria-label="할 일 내용" autoFocus />
+                <button className="btn small" disabled={pending || !edit.text.trim()}>저장</button>
+                <button type="button" className="os-x" aria-label="고치기 취소" title="취소" onClick={() => setEdit(null)}>✕</button>
+              </form>
             ) : (
               <>
-                <span className="osc-t" title={x.text}>{x.text}</span>
-                {isDone && x.done?.by && !compact && <span className="muted osc-by">{x.done.by}</span>}
+                <button type="button" className="osc-t" title={x.text} aria-haspopup="menu" aria-expanded={menu === x.id} onClick={() => setMenu(menu === x.id ? null : x.id)}>{x.text}</button>
+                {isDone && x.done?.by && (rows
+                  ? <span className="osc-by" title={`${x.done.by} 완료`}><MiniAvatar name={x.done.by} size={16} />{x.done.by}</span>
+                  : !compact && <span className="muted osc-by">{x.done.by}</span>)}
               </>
             )}
-            {editing && <button type="button" className="os-x" disabled={pending} aria-label={`${x.text} 지우기`} title="지우기"
-              onClick={() => { if (confirm(`'${x.text}'을(를) 지울까요?`)) run(() => deleteOnsiteItemAction(x.id), '지웠습니다'); }}>✕</button>}
+            {menu === x.id && !edit && (
+              <span className="osc-menu" role="menu">
+                <button type="button" role="menuitem" onClick={() => { setMenu(null); setEdit({ id: x.id, text: x.text, tag: x.tag ?? (x.kind === 'test' ? '단어 시험' : '') }); }}>수정</button>
+                <button type="button" role="menuitem" className="danger" disabled={pending} onClick={() => { setMenu(null); if (confirm(`'${x.text}'을(를) 지울까요?`)) run(() => deleteOnsiteItemAction(x.id), '지웠습니다'); }}>삭제</button>
+                <button type="button" role="menuitem" onClick={() => setMenu(null)}>취소</button>
+              </span>
+            )}
           </li>
         ); })}
       </ul>

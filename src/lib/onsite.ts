@@ -116,33 +116,32 @@ export async function listChanges(db: Db, from: string, to: string): Promise<Cha
 }
 
 /** 날짜마다 열리는 강의와 실제 출근(담당 − 빠짐 + 추가) */
-/** 모든 현강(최러기 제외)에 기본으로 붙는 문자 할 일 */
-export const DEFAULT_ITEMS = [
-  { tag: '문자', text: '과제 안내' }, { tag: '문자', text: '결석생' }, { tag: '문자', text: '신규생' },
-  { tag: '배포', text: '결석생 자료' }, { tag: '기타', text: '주차 등록' },
-] as const;
-/** 이 날부터 기본 할 일을 붙인다 */
+/** 모든 현강(최러기 제외)에 기본으로 붙는 할 일. 묶음(set)마다 강의·날짜에 한 번씩 넣는다 */
+export const DEFAULT_SETS: { set: number; from: string; items: readonly { tag: string; text: string }[] }[] = [
+  { set: 1, from: '2026-12-31', items: [
+    { tag: '문자', text: '과제 안내' }, { tag: '문자', text: '결석생' }, { tag: '문자', text: '신규생' },
+    { tag: '배포', text: '결석생 자료' }, { tag: '기타', text: '주차 등록' },
+  ] },
+  // 성취도 문자는 첫 주(12/31~1/6) 빼고
+  { set: 2, from: '2027-01-07', items: [{ tag: '문자', text: '성취도' }] },
+];
 const DEFAULTS_FROM = '2026-12-31';
 const wantsDefaults = (title: string) => !title.includes('최러기');
 
-/** 강의·날짜마다 기본 문자 할 일을 한 번만 넣는다(지운 것은 다시 안 생김) */
-async function ensureDefaults(db: Db, pairs: { lectureId: number; date: string; slot: Slot }[]): Promise<boolean> {
-  if (!pairs.length) return false;
+/** 강의·날짜마다 기본 할 일을 한 번만 넣는다(지운 것은 다시 안 생김) */
+async function ensureDefaults(db: Db, pairs: { lectureId: number; date: string; slot: Slot }[]): Promise<void> {
+  if (!pairs.length) return;
   const done = await db.select().from(onsiteDefaultsDone).where(inArray(onsiteDefaultsDone.lectureId, [...new Set(pairs.map((p) => p.lectureId))]));
-  const have = new Set(done.map((d) => `${d.lectureId}|${d.date}`));
-  const todo = pairs.filter((p) => !have.has(`${p.lectureId}|${p.date}`));
-  if (!todo.length) return false;
+  const have = new Set(done.map((d) => `${d.lectureId}|${d.date}|${d.set}`));
   const now = new Date();
-  let added = false;
-  for (const p of todo) {
-    const got = await db.insert(onsiteDefaultsDone).values({ lectureId: p.lectureId, date: p.date }).onConflictDoNothing().returning();
+  for (const p of pairs) for (const g of DEFAULT_SETS) {
+    if (p.date < g.from || have.has(`${p.lectureId}|${p.date}|${g.set}`)) continue;
+    const got = await db.insert(onsiteDefaultsDone).values({ lectureId: p.lectureId, date: p.date, set: g.set }).onConflictDoNothing().returning();
     if (!got.length) continue; // 다른 요청이 먼저 넣음
-    await db.insert(onsiteItems).values(DEFAULT_ITEMS.map(({ tag, text }, i) => ({
-      date: p.date, slot: p.slot, kind: 'task' as const, tag, text, lectureId: p.lectureId, sort: 100 + i, createdAt: now,
+    await db.insert(onsiteItems).values(g.items.map(({ tag, text }, i) => ({
+      date: p.date, slot: p.slot, kind: 'task' as const, tag, text, lectureId: p.lectureId, sort: 100 + g.set * 10 + i, createdAt: now,
     })));
-    added = true;
   }
-  return added;
 }
 
 export async function getOnsiteDays(db: Db, from: string, to: string): Promise<OnsiteDay[]> {
@@ -217,6 +216,16 @@ export async function addItem(db: Db, input: { date: string; slot: string; kind:
   const sort = same.reduce((m, r) => Math.max(m, r.sort + 1), 0);
   const [row] = await db.insert(onsiteItems).values({ date: input.date, slot: input.slot, kind: tag === '단어 시험' ? 'test' : input.kind, tag, text, sort, createdAt: now }).returning({ id: onsiteItems.id });
   return row.id;
+}
+
+export async function updateItem(db: Db, itemId: number, input: { text: string; tag?: string | null }): Promise<void> {
+  const text = input.text.trim();
+  if (!text) throw new AppError('invalid', '내용을 적어 주세요');
+  if (text.length > 100) throw new AppError('invalid', '100자 이하로 적어 주세요');
+  const tag = input.tag?.trim() || null;
+  if (tag && tag.length > 8) throw new AppError('invalid', '종류는 8자 이하로 적어 주세요');
+  const r = await db.update(onsiteItems).set({ text, tag, kind: tag === '단어 시험' ? 'test' : 'task' }).where(eq(onsiteItems.id, itemId)).returning({ id: onsiteItems.id });
+  if (!r.length) throw new AppError('not_found', '없는 항목입니다');
 }
 
 export async function deleteItem(db: Db, itemId: number): Promise<void> {

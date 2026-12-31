@@ -269,4 +269,6 @@ export const onsiteItems = pgTable('onsite_items', {
 export const onsiteDefaultsDone = pgTable('onsite_defaults_done', {
   lectureId: integer('lecture_id').notNull().references(() => onsiteLectures.id, { onDelete: 'cascade' }),
   date: text('date').notNull(),
-}, (t) => [primaryKey({ columns: [t.lectureId, t.date] })]);
+  /** 기본 할 일 묶음 번호(나중에 더한 기본 할 일도 한 번씩 넣으려고) */
+  set: integer('set').notNull().default(1),
+}, (t) => [primaryKey({ columns: [t.lectureId, t.date, t.set] })]);

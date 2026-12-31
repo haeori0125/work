@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { getDb } from '@/db';
-import { addItem, createLecture, deleteItem, deleteLecture, setChange, setItemDone, updateLecture, type LectureInput } from '@/lib/onsite';
+import { addItem, createLecture, deleteItem, updateItem, deleteLecture, setChange, setItemDone, updateLecture, type LectureInput } from '@/lib/onsite';
 import { AppError } from '@/lib/errors';
 import { requireActionAdmin, requireActionUser } from '@/server/session';
 import { runAction, type ActionResult } from './result';
@@ -68,9 +68,18 @@ export async function addOnsiteItemAction(input: { date: string; slot: string; k
   });
 }
 
+/** 고치기·지우기도 누구나 */
+export async function updateOnsiteItemAction(itemId: number, input: { text: string; tag?: string | null }): Promise<ActionResult> {
+  return runAction(async () => {
+    await requireActionUser();
+    await updateItem(await getDb(), itemId, input);
+    done();
+  });
+}
+
 export async function deleteOnsiteItemAction(itemId: number): Promise<ActionResult> {
   return runAction(async () => {
-    await requireActionAdmin();
+    await requireActionUser();
     await deleteItem(await getDb(), itemId);
     done();
   });
