@@ -1,5 +1,5 @@
 import { and, asc, eq, gte, inArray, lte } from 'drizzle-orm';
-import { onsiteItems, onsiteLectureChanges, onsiteLectures, onsiteLectureStaff, users } from '@/db/schema';
+import { onsiteDefaultsDone, onsiteItems, onsiteLectureChanges, onsiteLectures, onsiteLectureStaff, users } from '@/db/schema';
 import type { Db } from '@/db/types';
 import { AppError } from './errors';
 import type { Change, Lecture, OnsiteDay, OnsiteItem, Slot } from './onsite-shared';
@@ -116,8 +116,44 @@ export async function listChanges(db: Db, from: string, to: string): Promise<Cha
 }
 
 /** 날짜마다 열리는 강의와 실제 출근(담당 − 빠짐 + 추가) */
+/** 모든 현강(최러기 제외)에 기본으로 붙는 문자 할 일 */
+export const DEFAULT_ITEMS = [
+  { tag: '문자', text: '과제 안내' }, { tag: '문자', text: '결석생' }, { tag: '문자', text: '신규생' },
+  { tag: '배포', text: '결석생 자료' }, { tag: '기타', text: '주차 등록' },
+] as const;
+/** 이 날부터 기본 할 일을 붙인다 */
+const DEFAULTS_FROM = '2026-12-31';
+const wantsDefaults = (title: string) => !title.includes('최러기');
+
+/** 강의·날짜마다 기본 문자 할 일을 한 번만 넣는다(지운 것은 다시 안 생김) */
+async function ensureDefaults(db: Db, pairs: { lectureId: number; date: string; slot: Slot }[]): Promise<boolean> {
+  if (!pairs.length) return false;
+  const done = await db.select().from(onsiteDefaultsDone).where(inArray(onsiteDefaultsDone.lectureId, [...new Set(pairs.map((p) => p.lectureId))]));
+  const have = new Set(done.map((d) => `${d.lectureId}|${d.date}`));
+  const todo = pairs.filter((p) => !have.has(`${p.lectureId}|${p.date}`));
+  if (!todo.length) return false;
+  const now = new Date();
+  let added = false;
+  for (const p of todo) {
+    const got = await db.insert(onsiteDefaultsDone).values({ lectureId: p.lectureId, date: p.date }).onConflictDoNothing().returning();
+    if (!got.length) continue; // 다른 요청이 먼저 넣음
+    await db.insert(onsiteItems).values(DEFAULT_ITEMS.map(({ tag, text }, i) => ({
+      date: p.date, slot: p.slot, kind: 'task' as const, tag, text, lectureId: p.lectureId, sort: 100 + i, createdAt: now,
+    })));
+    added = true;
+  }
+  return added;
+}
+
 export async function getOnsiteDays(db: Db, from: string, to: string): Promise<OnsiteDay[]> {
-  const [lectures, changes, items] = await Promise.all([listLectures(db, from, to), listChanges(db, from, to), listItems(db, from, to)]);
+  const [lectures, changes] = await Promise.all([listLectures(db, from, to), listChanges(db, from, to)]);
+  const pairs: { lectureId: number; date: string; slot: Slot }[] = [];
+  for (let d = from < DEFAULTS_FROM ? DEFAULTS_FROM : from; d <= to; d = addDays(d, 1)) {
+    const wd = kstWeekday(d);
+    for (const l of lectures) if (l.weekday === wd && l.startDate <= d && d <= l.endDate && wantsDefaults(l.title)) pairs.push({ lectureId: l.id, date: d, slot: l.slot });
+  }
+  await ensureDefaults(db, pairs);
+  const items = await listItems(db, from, to);
   const days: OnsiteDay[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const wd = kstWeekday(d);
@@ -133,7 +169,7 @@ export async function getOnsiteDays(db: Db, from: string, to: string): Promise<O
             ...here.filter((c) => c.kind === 'on').map((c) => ({ ...c.user, added: true, note: c.note })),
           ].sort(byName),
           off: here.filter((c) => c.kind === 'off').map((c) => ({ ...c.user, note: c.note })),
-          items: items.filter((x) => x.date === d && x.slot === l.slot).map((x) => x.item),
+          items: items.filter((x) => x.date === d && x.slot === l.slot && (x.lectureId == null || x.lectureId === l.id)).map((x) => x.item),
         };
       }),
     });
@@ -143,14 +179,14 @@ export async function getOnsiteDays(db: Db, from: string, to: string): Promise<O
 
 // ── 강의 하위 업무(과제·시험) ─────────────────────────────
 /** 날짜·시간대에 붙은 하위 업무. 그날 그 시간대 강의 아래에 보인다 */
-async function listItems(db: Db, from: string, to: string): Promise<{ date: string; slot: Slot; item: OnsiteItem }[]> {
+async function listItems(db: Db, from: string, to: string): Promise<{ date: string; slot: Slot; lectureId: number | null; item: OnsiteItem }[]> {
   const rows = await db.select({
-    id: onsiteItems.id, date: onsiteItems.date, slot: onsiteItems.slot, kind: onsiteItems.kind, tag: onsiteItems.tag, text: onsiteItems.text,
+    id: onsiteItems.id, date: onsiteItems.date, slot: onsiteItems.slot, kind: onsiteItems.kind, tag: onsiteItems.tag, text: onsiteItems.text, lectureId: onsiteItems.lectureId,
     doneAt: onsiteItems.doneAt, by: users.name,
   }).from(onsiteItems).leftJoin(users, eq(users.id, onsiteItems.doneBy))
     .where(and(gte(onsiteItems.date, from), lte(onsiteItems.date, to)))
     .orderBy(asc(onsiteItems.date), asc(onsiteItems.sort), asc(onsiteItems.id));
-  return rows.map((r) => ({ date: r.date, slot: r.slot, item: { id: r.id, kind: r.kind, tag: r.tag, text: r.text, done: r.doneAt ? { by: r.by, at: r.doneAt.toISOString() } : null } }));
+  return rows.map((r) => ({ date: r.date, slot: r.slot, lectureId: r.lectureId, item: { id: r.id, kind: r.kind, tag: r.tag, text: r.text, done: r.doneAt ? { by: r.by, at: r.doneAt.toISOString() } : null } }));
 }
 
 /** 체크할 수 있는 사람: 관리자, 또는 그날 그 시간대 강의에 출근하는 사람 */

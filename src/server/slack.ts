@@ -934,15 +934,8 @@ async function morningMessage(ctx: SlackCtx, date?: string) {
   if (lectures.length) {
     const tag = (n: string) => (mentionOf[n] ? `<@${mentionOf[n]}>` : n);
     const md = (text: string) => ({ type: 'section', text: { type: 'mrkdwn', text: text.slice(0, 2900) } });
-    const lecBlocks = lectures.flatMap((l) => {
-      const head = `*${l.title.trim().replace(/점$/, '')}*  |  ${l.staff.length ? l.staff.map((p) => tag(p.name)).join(' ') : '출근 없음'}`;
-      const list = l.items.map((x) => {
-        const kind = x.tag ?? (x.kind === 'test' ? '단어 시험' : '');
-        const text = x.done ? `~${x.text}~` : x.text;
-        return `${x.done ? '✅' : '⬜'}  ${kind ? `\`${kind}\`  ` : ''}${text}`;
-      });
-      return [md(head), ...(list.length ? [md(list.join('\n'))] : [])];
-    });
+    // 브리핑에는 어느 현강에 누가 가는지만(세부 할 일은 사이트에서)
+    const lecBlocks = [md(lectures.map((l) => `*${l.title.trim().replace(/점$/, '')}*  |  ${l.staff.length ? l.staff.map((p) => tag(p.name)).join(' ') : '출근 없음'}`).join('\n'))];
     const blocks = (msg as { blocks: Record<string, unknown>[] }).blocks;
     const at = blocks.findIndex((b) => JSON.stringify(b).includes('📌'));
     const block = md(`🏫 *오늘 현장 강의*  ${lectures.length}`);

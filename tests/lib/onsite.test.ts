@@ -101,7 +101,20 @@ describe('onsite lecture sub-items (과제·시험)', () => {
   it('comes with the Jan–Feb 2027 schedule already loaded', async () => {
     await lec({ title: '강남', weekday: 3, slot: 'eve', startDate: '2026-12-31', endDate: '2027-02-28' });
     const [d] = await getOnsiteDays(db, '2027-01-07', '2027-01-07');
-    expect(d.lectures[0].items.map((x) => `${x.kind}:${x.text}`)).toEqual(['task:HUMAN 1호 - WEEK ②', 'task:기초 151-300', 'test:필요필수 1-150']);
+    expect(d.lectures[0].items.map((x) => `${x.kind}:${x.text}`)).toEqual(['task:HUMAN 1호 - WEEK ②', 'task:기초 151-300', 'test:필요필수 1-150', 'task:과제 안내', 'task:결석생', 'task:신규생', 'task:결석생 자료', 'task:주차 등록']);
+  });
+
+  it('gives every lecture except 최러기 the default 문자 tasks once, only on that lecture', async () => {
+    await lec({ title: '강남', weekday: 3, slot: 'eve', startDate: '2026-12-31', endDate: '2027-02-28' });
+    await lec({ title: '최러기 고2', weekday: 3, slot: 'eve', startDate: '2026-12-31', endDate: '2027-02-28' });
+    let [d] = await getOnsiteDays(db, '2027-01-14', '2027-01-14');
+    const gn = d.lectures.find((l) => l.title === '강남')!, ch = d.lectures.find((l) => l.title === '최러기 고2')!;
+    expect(gn.items.filter((x) => x.tag === '문자').map((x) => x.text)).toEqual(['과제 안내', '결석생', '신규생']);
+    expect(ch.items.some((x) => x.tag === '문자')).toBe(false);
+    // 지운 기본 할 일은 다시 생기지 않는다
+    await deleteItem(db, gn.items.find((x) => x.text === '신규생')!.id);
+    [d] = await getOnsiteDays(db, '2027-01-14', '2027-01-14');
+    expect(d.lectures.find((l) => l.title === '강남')!.items.filter((x) => x.tag === '문자').map((x) => x.text)).toEqual(['과제 안내', '결석생']);
   });
 });
 

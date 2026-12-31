@@ -292,8 +292,7 @@ describe('slack /task', () => {
     const text = JSON.stringify(calls[0].body);
     expect(text).toContain('오늘 현장 강의');
     expect(text).toContain('*강남*  |  <@UMEM>');
-    expect(text).toContain('⬜  HUMAN 1호 - WEEK ①');
-    expect(text).toContain('⬜  `단어 시험`  필요필수 1-150');
+    expect(text).not.toContain('HUMAN 1호'); // 세부 할 일은 브리핑에 안 넣는다
   });
 
   it('list buttons in the morning post and evening DM finish that occurrence and redraw the list', async () => {

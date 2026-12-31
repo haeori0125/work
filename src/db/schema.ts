@@ -257,8 +257,16 @@ export const onsiteItems = pgTable('onsite_items', {
   text: text('text').notNull(),
   /** 종류 표시: 배포·검사·문자·출결·단어 시험·기타 */
   tag: text('tag'),
+  /** 있으면 그 강의에만 보인다(기본 문자 할 일). 없으면 그날 그 시간대 강의 모두 */
+  lectureId: integer('lecture_id').references(() => onsiteLectures.id, { onDelete: 'cascade' }),
   sort: integer('sort').notNull().default(0),
   doneBy: integer('done_by').references(() => users.id, { onDelete: 'set null' }),
   doneAt: ts('done_at'),
   createdAt: ts('created_at').notNull(),
 }, (t) => [index('onsite_items_date').on(t.date, t.slot)]);
+
+/** 강의·날짜마다 기본 할 일(문자)을 한 번 넣었는지. 지워도 다시 생기지 않게 */
+export const onsiteDefaultsDone = pgTable('onsite_defaults_done', {
+  lectureId: integer('lecture_id').notNull().references(() => onsiteLectures.id, { onDelete: 'cascade' }),
+  date: text('date').notNull(),
+}, (t) => [primaryKey({ columns: [t.lectureId, t.date] })]);
