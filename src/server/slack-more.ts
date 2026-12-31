@@ -1,6 +1,6 @@
 import type { TaskDefinition } from '@/lib/tasks';
 // 슬랙 /task: 목록 질문(이번 주·요일·사람·밀린 업무·마감·강의)과 상태 바꾸기, 현장 출근 바꾸기
-import { and, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { users } from '@/db/schema';
 import { listActiveMembers } from '@/lib/members';
 import { getOnsiteDays, setChange } from '@/lib/onsite';
@@ -778,7 +778,23 @@ export async function sendWeeklyOnsite(ctx: SlackCtx, channel: string, force = f
   const { msg } = await weeklyOnsiteMessage(ctx, today, { label: '이번 주' });
   const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
   if (!r.ok) console.error(`[slack weekly onsite] 못 올렸어요: ${r.error}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 그 채널에 초대해 주세요' : ''}`);
+  await dmWeeklyOnsite(ctx, msg);
   return !!r.ok;
+}
+
+/** 같은 글을 슬랙을 연결한 팀원 모두에게 DM으로(한 사람이 실패해도 다음 사람은 보낸다) */
+async function dmWeeklyOnsite(ctx: SlackCtx, msg: Msg): Promise<number> {
+  const people = await ctx.db.select({ slack: users.slackUserId }).from(users).where(and(isNotNull(users.slackUserId), eq(users.status, 'active')));
+  let sent = 0;
+  const failed: string[] = [];
+  for (const p of people) {
+    try {
+      const r = await ctx.slack.call('chat.postMessage', { channel: p.slack!, ...msg });
+      if (r.ok) sent += 1; else failed.push(String(r.error));
+    } catch (e) { failed.push(e instanceof Error ? e.message : String(e)); }
+  }
+  console.log(`[slack weekly onsite] DM 연결 ${people.length}명 · 보냄 ${sent}명${failed.length ? ` · 실패: ${failed.join(', ')}` : ''}`);
+  return sent;
 }
 
 /** 다음 출근: 오늘부터 두 달 안에서 가까운 세 번 */

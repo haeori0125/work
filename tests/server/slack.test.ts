@@ -596,6 +596,10 @@ describe('slack /task', () => {
     const body = JSON.stringify(calls[0].body);
     expect(calls[0].body.channel).toBe('CADMIN');
     expect(body).toContain('12/24(목) ~ 12/30(수)');
+    // 같은 글을 슬랙을 연결한 팀원 모두에게 DM으로
+    const dms = calls.slice(1).filter((c) => c.method === 'chat.postMessage').map((c) => c.body.channel).sort();
+    expect(dms).toEqual(['UADMIN', 'UMEM']);
+    expect(JSON.stringify(calls[1].body)).toContain('12/24(목) ~ 12/30(수)');
     expect(body).not.toContain('강남점');
     expect(body).toContain('민지');
     expect(body).toContain('현장 강의 없음');
