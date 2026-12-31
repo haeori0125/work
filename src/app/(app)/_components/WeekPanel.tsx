@@ -4,7 +4,7 @@ import { MyOnsite } from './MyOnsite';
 import { useSlide } from '@/app/_ui/useSlide';
 
 import Link from 'next/link';
-import { useState, useTransition } from 'react';
+import { useOptimistic, useState, useTransition } from 'react';
 import { setStatusAction } from '@/app/actions/tasks';
 import { matchesWeekFilter, type OccurrenceView } from '@/lib/view';
 import { CheckCircle, NEXT_STATUS } from './CheckCircle';
@@ -49,14 +49,19 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
   const keep = (o: OccurrenceView) => matchesWeekFilter(o.assignees, filter);
   const goals = allGoals.filter(keep);
   const days = allDays.map((d) => ({ ...d, items: d.items.filter(keep) }));
-  const [pending, start] = useTransition();
+  const [, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<OccurrenceView | null>(null);
   // 파트가 있는 업무는 원을 누르면 팝업이 열리고, 체크는 팝업의 파트에서 한다
+  // 누르자마자 원이 바뀌게(저장은 뒤에서). 키: 업무-회차
+  const [opt, setOpt] = useOptimistic<Record<string, OccurrenceView['status']>, [string, OccurrenceView['status']]>({}, (m, [k, v]) => ({ ...m, [k]: v }));
+  const st = (o: OccurrenceView) => opt[`${o.taskId}-${o.occurrenceKey}`] ?? o.status;
   const press = (o: OccurrenceView) => {
     if (o.parts.length) { setOpened(o); return; }
     start(async () => {
-      const res = await setStatusAction(o.taskId, o.occurrenceKey, NEXT_STATUS[o.status]);
+      const next = NEXT_STATUS[st(o)];
+      setOpt([`${o.taskId}-${o.occurrenceKey}`, next]);
+      const res = await setStatusAction(o.taskId, o.occurrenceKey, next);
       setError(res?.error ?? null);
     });
   };
@@ -83,9 +88,9 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
           <span className="lbl">이번 주 업무</span>
           {goals.length === 0 && <span className="none">없음</span>}
           {goals.map((o) => (
-            <span key={o.taskId} className={`goal ${o.status}`}>
-              <CheckCircle status={o.status} title={o.parts.length ? `${o.title} (파트 보기)` : o.title} size="sm"
-                onCycle={() => press(o)} disabled={pending} />
+            <span key={o.taskId} className={`goal ${st(o)}`}>
+              <CheckCircle status={st(o)} title={o.parts.length ? `${o.title} (파트 보기)` : o.title} size="sm"
+                onCycle={() => press(o)} />
               <button type="button" className="goal-title as-link" onClick={() => setOpened(o)}>{o.title}</button>
               <Tags o={o} showDue />
             </span>
@@ -94,7 +99,7 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
         {error && <p className="msg error" style={{ marginBottom: 10 }}>{error}</p>}
         <div className="week">
           {days.map((d) => {
-            const done = d.items.filter((o) => o.status === 'done').length;
+            const done = d.items.filter((o) => st(o) === 'done').length;
             return (
               <div key={d.date} className={`day${d.isToday ? ' today' : ''}${d.isSun ? ' sun' : ''}${d.isPast ? ' past' : ''}`}
                 aria-label={`${d.dayNum}일 ${d.weekday}요일`}>
@@ -106,9 +111,9 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
                 {d.items.length === 0 ? (d.onsite?.length ? null : <div className="empty-day">업무 없음</div>) : (
                   <ul className="items">
                     {d.items.map((o) => (
-                      <li key={`${o.taskId}-${o.occurrenceKey}`} className={`item ${o.status}${o.dueHere ? ' due-item' : ''}`}>
-                        <CheckCircle status={o.status} title={o.parts.length ? `${o.title} (파트 보기)` : o.title} size="sm"
-                          onCycle={() => press(o)} disabled={pending} />
+                      <li key={`${o.taskId}-${o.occurrenceKey}`} className={`item ${st(o)}${o.dueHere ? ' due-item' : ''}`}>
+                        <CheckCircle status={st(o)} title={o.parts.length ? `${o.title} (파트 보기)` : o.title} size="sm"
+                          onCycle={() => press(o)} />
                         <div>
                           <button type="button" className="t as-link" onClick={() => setOpened(o)}>{o.title}</button>
                           <Tags o={o} showDue={false} />

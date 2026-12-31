@@ -1,7 +1,7 @@
 'use client';
 
 import { StatusMark } from '@/app/_ui/icons';
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useOptimistic, useRef, useState, useTransition } from 'react';
 import {
   addCommentAction, deleteCommentAction, editCommentAction, loadTaskDetails, setStatusAction, type TaskDetails,
 } from '@/app/actions/tasks';
@@ -47,8 +47,11 @@ export function TaskDialog({ occ, me, onClose }: Props) {
   };
 
   const hasParts = occ.parts.length > 0;
+  const [status, setOptimistic] = useOptimistic(occ.status);
   const cycle = () => start(async () => {
-    const res = await setStatusAction(occ.taskId, occ.occurrenceKey, NEXT_STATUS[occ.status]);
+    const next = NEXT_STATUS[status];
+    setOptimistic(next);
+    const res = await setStatusAction(occ.taskId, occ.occurrenceKey, next);
     setError(res?.error ?? null);
     setDetails(await loadTaskDetails(occ.taskId, occ.occurrenceKey));
   });
@@ -60,7 +63,7 @@ export function TaskDialog({ occ, me, onClose }: Props) {
         <div className="dlg-head">
           {hasParts
             ? <span className={`check ${occ.status}`} aria-label={STATUS_LABEL[occ.status]} />
-            : <CheckCircle status={occ.status} title={occ.title} onCycle={cycle} disabled={pending} />}
+            : <CheckCircle status={status} title={occ.title} onCycle={cycle} disabled={pending} />}
           <h2 id={`dlg-${occ.taskId}`} className={occ.status === 'done' ? 'done' : undefined}>{occ.title}</h2>
           <div className="dlg-tools">
             {/* 이 팝업 안에서 고친다: 관리자는 바로 저장, 멤버는 수정 요청으로 */}

@@ -18,12 +18,6 @@ export function MyOnsite({ date, lectures, compact = false }: { date: string; le
       {lectures.map((l) => {
         const done = l.items.filter((x) => x.done).length;
         const label = `${l.title} ${SLOT_INFO[l.slot].label} ${SLOT_INFO[l.slot].time}`;
-        const inner = (
-          <>
-            <b>{l.title}</b><span className="mo-slot">{SLOT_INFO[l.slot].label}</span>
-            {l.items.length > 0 && <span className={`mo-count${done === l.items.length ? ' all' : ''}`}>{done}/{l.items.length}</span>}
-          </>
-        );
         const isOpen = open === l.lectureId;
         return (
           <div key={l.lectureId} className={`mo-lec${isOpen ? ' open' : ''}`}>
@@ -36,8 +30,15 @@ export function MyOnsite({ date, lectures, compact = false }: { date: string; le
                   {l.items.length > 0 && <span className={`mo-count${done === l.items.length ? ' all' : ''}`}>{done}/{l.items.length}</span>}
                 </button>
               )
-              : <Link href="/onsite" className="mo-head" title={label}>{inner}</Link>}
-            {(!compact || isOpen) && <OnsiteChecklist date={date} slot={l.slot} items={l.items} canCheck compact={compact} />}
+              : (
+                <Link href="/onsite" className="mc-onsite mo-chip" title={label}>
+                  <span className="mc-pin" aria-hidden>현장</span>
+                  <span className="mc-t">{l.title}</span>
+                  <span className="mo-slot">{SLOT_INFO[l.slot].label} {SLOT_INFO[l.slot].time}</span>
+                  {l.items.length > 0 && <span className={`mo-count${done === l.items.length ? ' all' : ''}`}>{done}/{l.items.length}</span>}
+                </Link>
+              )}
+            {(!compact || isOpen) && <OnsiteChecklist date={date} slot={l.slot} items={l.items} canCheck compact={compact} canAdd rows={!compact} />}
           </div>
         );
       })}

@@ -1413,3 +1413,44 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .mo-chip .mo-count { flex: none; margin-left: auto; font-size: 11px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .mo-chip .mo-count.all { color: var(--done); }
 .my-onsite.compact .osc { padding: 4px 4px 4px 6px; }
+
+/* 하위 할 일 체크는 업무와 같은 동그라미(.check) */
+.osc-list li .check { margin: 0; }
+.osc-list li.done .osc-t { color: var(--muted); text-decoration: line-through; }
+.osc.compact .osc-list li .check.small { width: 15px; height: 15px; }
+/* 오늘 패널: 현장 칩 + 업무 줄과 같은 크기의 목록 */
+.p-today .my-onsite { padding: 4px 18px 10px; gap: 12px; }
+.p-today .mo-lec { gap: 4px; }
+.p-today .mo-chip { padding: 6px 10px; border-radius: 8px; font-size: 14px; }
+.p-today .mo-chip .mo-slot { font-weight: 500; color: var(--muted); }
+.p-today .osc { padding: 2px 0 0 2px; }
+.p-today .osc-list { gap: 0; }
+.p-today .osc-list li { min-height: 40px; gap: 12px; font-size: 15px; border-bottom: 1px solid var(--line); }
+.p-today .osc-list li:last-child { border-bottom: 0; }
+.p-today .osc-more { margin-top: 4px; }
+/* 위클리 오늘 칸은 배경이 칩과 같은 색이라 칩을 흰 바탕으로 */
+.day.today .mo-chip { background: var(--surface); }
+/* 출근 인원은 가로로 나란히(넘치면 다음 줄) */
+.os-people { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px 14px; }
+.os-people li { flex-wrap: nowrap; }
+.osc.compact .osc-more { font-size: 11.5px; padding: 2px 0 0; }
+.osc.compact .osc-add { flex-wrap: wrap; }
+.osc.compact .osc-add input { height: 28px; font-size: 12px; flex-basis: 100%; }
+.osc.compact .osc-add .btn { height: 26px; padding: 2px 8px; font-size: 12px; }
+
+/* 오늘 패널의 현장 할 일: 아래 '오늘 할 일' 업무 줄과 같은 모양 */
+.p-today .my-onsite { padding: 2px 18px 6px; gap: 14px; }
+.p-today .mo-lec { gap: 0; }
+.p-today .mo-chip { padding: 7px 10px; border-radius: 9px; font-size: 14px; gap: 8px; }
+.p-today .mo-chip .mc-t { flex: 0 1 auto; font-weight: 700; }
+.p-today .mo-chip .mo-slot { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--muted); }
+.osc.rows { padding: 0; }
+.osc.rows .osc-list { gap: 0; }
+.osc.rows .osc-list li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: start; gap: 4px; min-height: 0; padding: 10px 0; border-bottom: 0; border-top: 1px solid var(--line); font-size: 15px; }
+.osc.rows .osc-list li:first-child { border-top: 0; }
+.osc.rows .osc-list li > .check { margin-top: 0; }
+.osc.rows .osc-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 1px; }
+.osc.rows .osc-t { font-weight: 500; }
+.osc.rows .osc-test { align-self: start; margin-top: 3px; }
+.osc.rows .osc-more { margin: 2px 0 0 34px; }
+.osc.rows .osc-add { margin-left: 34px; }

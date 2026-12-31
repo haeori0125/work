@@ -1,9 +1,12 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useOptimistic, useState, useTransition } from 'react';
 import { addOnsiteItemAction, deleteOnsiteItemAction, setOnsiteItemDoneAction } from '@/app/actions/onsite';
 import type { OnsiteItem, Slot } from '@/lib/onsite-shared';
 import { useToast } from '@/app/_ui/Toast';
+import { StatusTag } from './TaskTags';
+
+const hm = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Seoul' });
 
 type Props = {
   date: string; slot: Slot; items: OnsiteItem[];
@@ -14,15 +17,25 @@ type Props = {
   compact?: boolean;
   /** 누구나 할 일을 더할 수 있게 '+ 할 일 추가'를 보여 줌 */
   canAdd?: boolean;
+  /** 오늘 패널: 업무 줄과 같은 모양(큰 원, 체크한 사람 태그) */
+  rows?: boolean;
 };
 
 /** 현장 강의 하위 업무: 과제 배부·시험. 그날 출근한 사람이 체크 */
-export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, compact = false, canAdd = false }: Props) {
+export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, compact = false, canAdd = false, rows = false }: Props) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');
   const toast = useToast();
+  // 체크는 누르자마자 바뀌고 저장은 뒤에서
+  const [optDone, setOptDone] = useOptimistic<Record<number, boolean>, [number, boolean]>({}, (m, [id, v]) => ({ ...m, [id]: v }));
+  const [, startCheck] = useTransition();
+  const toggle = (id: number, v: boolean) => startCheck(async () => {
+    setOptDone([id, v]);
+    const res = await setOnsiteItemDoneAction(id, v);
+    setError(res && 'error' in res && res.error ? res.error : null);
+  });
   const run = (fn: () => Promise<{ error?: string } | null | undefined | void>, ok?: string) => start(async () => {
     const res = (await fn()) || null;
     setError(res && 'error' in res && res.error ? res.error : null);
@@ -31,21 +44,30 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
   if (!items.length && !editing && !canAdd) return null;
   const showForm = editing || adding;
   return (
-    <div className={`osc${compact ? ' compact' : ''}`}>
+    <div className={`osc${compact ? ' compact' : ''}${rows ? ' rows' : ''}`}>
       <ul className="osc-list">
-        {items.map((x) => (
-          <li key={x.id} className={x.done ? 'done' : undefined}>
-            <button type="button" className={`osc-check${x.done ? ' on' : ''}`} disabled={!canCheck || pending}
-              aria-pressed={!!x.done} aria-label={`${x.kind === 'test' ? '시험 ' : ''}${x.text} ${x.done ? '완료 취소' : '완료'}`}
-              title={canCheck ? (x.done ? `${x.done.by ?? ''} 완료 · 누르면 취소` : '완료로 체크') : '그날 출근하는 사람만 체크할 수 있어요'}
-              onClick={() => run(() => setOnsiteItemDoneAction(x.id, !x.done))}>{x.done ? '✓' : ''}</button>
+        {items.map((x) => { const isDone = optDone[x.id] ?? !!x.done; return (
+          <li key={x.id} className={isDone ? 'done' : undefined}>
+            <button type="button" className={`check${compact ? ' small' : ''}${isDone ? ' done' : ''}`} disabled={!canCheck}
+              aria-pressed={isDone} aria-label={`${x.kind === 'test' ? '시험 ' : ''}${x.text} ${isDone ? '완료 취소' : '완료'}`}
+              title={canCheck ? (isDone ? `${x.done?.by ?? ''} 완료 · 누르면 취소` : '완료로 체크') : '그날 출근하는 사람만 체크할 수 있어요'}
+              onClick={() => toggle(x.id, !isDone)} />
             {x.kind === 'test' && <span className="osc-test">시험</span>}
-            <span className="osc-t" title={x.text}>{x.text}</span>
-            {x.done?.by && !compact && <span className="muted osc-by">{x.done.by}</span>}
+            {rows ? (
+              <div className="osc-main">
+                <span className="osc-t" title={x.text}>{x.text}</span>
+                {isDone && x.done?.by && <span className="meta tags"><StatusTag status="done" by={x.done.by} at={hm(x.done.at)} /></span>}
+              </div>
+            ) : (
+              <>
+                <span className="osc-t" title={x.text}>{x.text}</span>
+                {isDone && x.done?.by && !compact && <span className="muted osc-by">{x.done.by}</span>}
+              </>
+            )}
             {editing && <button type="button" className="os-x" disabled={pending} aria-label={`${x.text} 지우기`} title="지우기"
               onClick={() => { if (confirm(`'${x.text}'을(를) 지울까요?`)) run(() => deleteOnsiteItemAction(x.id), '지웠습니다'); }}>✕</button>}
           </li>
-        ))}
+        ); })}
       </ul>
       {showForm ? (
         <form className="osc-add" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; run(() => addOnsiteItemAction({ date, slot, kind: 'task', text }), '추가했습니다'); setText(''); }}>

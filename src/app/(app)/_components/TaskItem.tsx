@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useOptimistic, useState, useTransition } from 'react';
 import { setStatusAction } from '@/app/actions/tasks';
 import { RichLine } from '@/app/_ui/RichText';
 import type { OccurrenceView } from '@/lib/view';
@@ -14,16 +14,20 @@ export function TaskItem({ occ, me, showDate }: Props) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // 누르자마자 원이 바뀌고, 저장은 뒤에서(실패하면 원래대로 돌아감)
+  const [status, setOptimistic] = useOptimistic(occ.status);
   const hasParts = occ.parts.length > 0;
   // 파트가 있으면 원을 눌러도 팝업에서 파트를 체크한다
   const cycle = () => hasParts ? setOpen(true) : start(async () => {
-    const res = await setStatusAction(occ.taskId, occ.occurrenceKey, NEXT_STATUS[occ.status]);
+    const next = NEXT_STATUS[status];
+    setOptimistic(next);
+    const res = await setStatusAction(occ.taskId, occ.occurrenceKey, next);
     setError(res?.error ?? null);
   });
 
   return (
-    <li className={`task-row ${occ.status}`}>
-      <CheckCircle status={occ.status} title={hasParts ? `${occ.title} (파트 보기)` : occ.title} onCycle={cycle} disabled={pending} />
+    <li className={`task-row ${status}`}>
+      <CheckCircle status={status} title={hasParts ? `${occ.title} (파트 보기)` : occ.title} onCycle={cycle} disabled={pending} />
       <div>
         <button type="button" className="task-title as-link" onClick={() => setOpen(true)}>{occ.title}</button>
         {occ.description && <RichLine className="task-desc" text={occ.description} />}

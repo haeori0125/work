@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useOptimistic, useRef, useState, useTransition } from 'react';
 import { reorderPartsAction, setPartStatusAction } from '@/app/actions/tasks';
 import { Person } from '@/app/_ui/AvatarContext';
 import { StatusMark } from '@/app/_ui/icons';
@@ -15,7 +15,7 @@ const HOLD_MS = 350;
  * 줄을 꾹 누른 채 끌면(PC는 오른쪽 손잡이를 바로 끌어도 됨) 순서가 바뀌고 저장된다.
  */
 export function PartList({ parts, taskId, occurrenceKey }: { parts: PartView[]; taskId: number; occurrenceKey: string }) {
-  const [pending, start] = useTransition();
+  const [, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState(() => parts.map((p) => p.id));
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -52,8 +52,13 @@ export function PartList({ parts, taskId, occurrenceKey }: { parts: PartView[]; 
     };
   }, []);
 
+  // 누르자마자 원이 바뀌고 저장은 뒤에서
+  const [opt, setOpt] = useOptimistic<Record<number, PartView['status']>, [number, PartView['status']]>({}, (m, [id, v]) => ({ ...m, [id]: v }));
+  const st = (p: PartView) => opt[p.id] ?? p.status;
   const cycle = (p: PartView) => start(async () => {
-    const res = await setPartStatusAction(p.id, occurrenceKey, NEXT_STATUS[p.status]);
+    const next = NEXT_STATUS[st(p)];
+    setOpt([p.id, next]);
+    const res = await setPartStatusAction(p.id, occurrenceKey, next);
     setError(res?.error ?? null);
   });
 
@@ -129,11 +134,11 @@ export function PartList({ parts, taskId, occurrenceKey }: { parts: PartView[]; 
       <ul aria-label="파트">
         {list.map((p, i) => (
           <li key={p.id} ref={(el) => { if (el) rows.current.set(p.id, el); else rows.current.delete(p.id); }}
-            className={`part ${p.status}${drag?.id === p.id ? ' lifted' : ''}`}
+            className={`part ${st(p)}${drag?.id === p.id ? ' lifted' : ''}`}
             style={drag ? { transform: `translateY(${shift(i)}px)` } : undefined}
             onPointerDown={(e) => onDown(e, p.id)} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
             onContextMenu={(e) => { if (press.current || drag) e.preventDefault(); }}>
-            <CheckCircle status={p.status} title={p.title} size="sm" onCycle={() => cycle(p)} disabled={pending} />
+            <CheckCircle status={st(p)} title={p.title} size="sm" onCycle={() => cycle(p)} />
             <div className="part-main">
               <span className="part-title">{p.title}</span>
               {(p.assignee || p.by) && (
