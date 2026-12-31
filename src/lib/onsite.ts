@@ -128,7 +128,7 @@ export const DEFAULT_SETS: { set: number; from: string; items: readonly { tag: s
   // OMR 스캔도 시험이 없는 첫 주는 빼고
   { set: 4, from: '2027-01-07', items: [{ tag: '검사', text: 'OMR 스캔' }] },
 ];
-/** 보여 주는 순서: 종류별(배포 → 시험 → 출결 → 문자 → 기타), 같은 종류 안에서는 정한 순서 */
+/** 기본 할 일을 처음 넣을 때의 자리: 종류별(배포 → 시험 → 출결 → 문자 → 기타). 넣은 뒤에는 자유롭게 옮길 수 있다 */
 const TAG_ORDER = ['배포', '단어 시험', '모의고사', '검사', '출결', '문자'];
 const tagRank = (tag: string | null, kind: string) => {
   const t = tag ?? (kind === 'test' ? '단어 시험' : '배포'); // 종류 없는 할 일은 배포와 같이
@@ -150,7 +150,7 @@ async function ensureDefaults(db: Db, pairs: { lectureId: number; date: string; 
     const got = await db.insert(onsiteDefaultsDone).values({ lectureId: p.lectureId, date: p.date, set: g.set }).onConflictDoNothing().returning();
     if (!got.length) continue; // 다른 요청이 먼저 넣음
     await db.insert(onsiteItems).values(g.items.map(({ tag, text }, i) => ({
-      date: p.date, slot: p.slot, kind: 'task' as const, tag, text, lectureId: p.lectureId, sort: 100 + g.set * 10 + i, createdAt: now,
+      date: p.date, slot: p.slot, kind: 'task' as const, tag, text, lectureId: p.lectureId, sort: tagRank(tag, 'task') * 100 + 50 + g.set * 5 + i, createdAt: now,
     })));
   }
 }
@@ -196,7 +196,6 @@ async function listItems(db: Db, from: string, to: string): Promise<{ date: stri
   }).from(onsiteItems).leftJoin(users, eq(users.id, onsiteItems.doneBy))
     .where(and(gte(onsiteItems.date, from), lte(onsiteItems.date, to)))
     .orderBy(asc(onsiteItems.date), asc(onsiteItems.sort), asc(onsiteItems.id));
-  rows.sort((a, b) => tagRank(a.tag, a.kind) - tagRank(b.tag, b.kind)); // 안정 정렬이라 같은 종류는 sort 순서 그대로
   return rows.map((r) => ({ date: r.date, slot: r.slot, lectureId: r.lectureId, item: { id: r.id, kind: r.kind, tag: r.tag, text: r.text, done: r.doneAt ? { by: r.by, at: r.doneAt.toISOString() } : null } }));
 }
 

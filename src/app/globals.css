@@ -1579,3 +1579,4 @@ button.osc-t { border: 0; background: none; padding: 0; margin: 0; font: inherit
 .osc-list li > button.osc-t { flex: 1 1 0; }
 .osc-list li > .osc-by { flex: none; }
 .osc .osc-list li > button.osc-t { flex: 1 1 0; width: auto; }
+.osc-list li.saving { opacity: .55; pointer-events: none; }

@@ -62,7 +62,10 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
   const press = useRef<{ id: number; x: number; y: number; t: ReturnType<typeof setTimeout> } | null>(null);
   const dragged = useRef(false);
   const listRef = useRef<HTMLUListElement>(null);
-  const shown = order ? order.map((id) => items.find((x) => x.id === id)).filter((x): x is OnsiteItem => !!x) : items;
+  // 추가는 누르자마자 목록에 보이고 저장은 뒤에서
+  const [optAdded, addOpt] = useOptimistic<OnsiteItem[], OnsiteItem>([], (m, x) => [...m, x]);
+  const base = order ? order.map((id) => items.find((x) => x.id === id)).filter((x): x is OnsiteItem => !!x) : items;
+  const shown = [...base, ...optAdded];
   useEffect(() => {
     if (dragId === null) return;
     const stopScroll = (e: TouchEvent) => e.preventDefault();
@@ -118,7 +121,7 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
     <div className={`osc${compact ? ' compact' : ''}${rows ? ' rows' : ''}`}>
       <ul className={`osc-list${dragId !== null ? ' sorting' : ''}`} ref={listRef}>
         {shown.map((x) => { const isDone = optDone[x.id] ?? !!x.done; return (
-          <li key={x.id} data-id={x.id} className={`${isDone ? 'done' : ''}${dragId === x.id ? ' dragging' : ''}`.trim() || undefined}
+          <li key={x.id} data-id={x.id} className={`${isDone ? 'done' : ''}${dragId === x.id ? ' dragging' : ''}${x.id < 0 ? ' saving' : ''}`.trim() || undefined}
             onPointerDown={pressStart(x.id)} onPointerMove={pressMove} onPointerUp={pressEnd} onPointerCancel={pressEnd}
             onContextMenu={(e) => e.preventDefault()}>
             <button type="button" className={`check${compact ? ' small' : ''}${isDone ? ' done' : ''}`} disabled={!canCheck}
@@ -152,7 +155,12 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
         ); })}
       </ul>
       {showForm ? (
-        <form className="osc-add" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; run(() => addOnsiteItemAction({ date, slot, kind: 'task', text, tag: tagValue || null }), '추가했습니다'); setText(''); }}>
+        <form className="osc-add" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; const t = text.trim(), tg = tagValue || null; setText('');
+          start(async () => {
+            addOpt({ id: -Date.now(), kind: tg === '단어 시험' ? 'test' : 'task', tag: tg, text: t, done: null });
+            const res = await addOnsiteItemAction({ date, slot, kind: 'task', text: t, tag: tg });
+            setError(res && 'error' in res && res.error ? res.error : null);
+          }); }}>
           {ownTag === null ? (
             <select value={tag} aria-label="종류" onChange={(e) => { if (e.target.value === '__own') setOwnTag(''); else setTag(e.target.value); }}>
               {ITEM_TAGS.map((t) => <option key={t} value={t}>{t}</option>)}
@@ -165,7 +173,7 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
             </span>
           )}
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가" maxLength={100} aria-label="할 일 내용" autoFocus={adding} />
-          <button className="btn small" disabled={pending || !text.trim()}>추가</button>
+          <button className="btn small" disabled={!text.trim()}>추가</button>
           {adding && !editing && <button type="button" className="os-x" aria-label="닫기" title="닫기" onClick={() => { setAdding(false); setText(''); }}>✕</button>}
         </form>
       ) : canAdd && (
