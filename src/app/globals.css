@@ -1537,3 +1537,5 @@ button.os-base-cell:hover { background: var(--surface-2); }
   .os-line, .os-line:not(.empty) { padding: 2px 3px; justify-content: center; }
   .os-line .os-k { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
 }
+/* 오늘 칸에서 칩이 흰색이면 '현장' 라벨이 묻히지 않게 */
+.day.today .mo-chip .mc-pin { background: var(--soft); }
