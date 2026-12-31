@@ -1395,3 +1395,21 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .mo-count { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
 .my-onsite.compact { gap: 6px; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px dashed var(--line); }
 .my-onsite.compact .mo-head { font-size: 11px; }
+
+.osc-more { align-self: flex-start; margin-top: 2px; padding: 2px 0; border: 0; background: none; font-size: 12.5px; font-weight: 700; color: var(--muted); cursor: pointer; }
+.osc-more:hover { color: var(--ink); }
+/* 홈 '오늘' 패널: 아래 할 일 줄과 같은 여백·크기로 */
+.p-today .my-onsite { padding: 2px 18px 8px; gap: 10px; }
+.p-today .mo-head { font-size: 13px; }
+.p-today .osc-list li { min-height: 32px; font-size: 15px; gap: 10px; }
+.p-today .osc-check { width: 20px; height: 20px; border-radius: 6px; font-size: 12px; }
+/* 위클리 칸: 날짜 줄·할 일과 같은 안쪽 여백 */
+.day .my-onsite.compact { margin: 0; padding: 8px 10px 8px; }
+/* 위클리: 먼슬리와 같은 현장 칩 한 줄(누르면 할 일 펼침) */
+.day .my-onsite.compact { gap: 3px; padding: 6px 6px 0; margin: 0; border-bottom: 0; }
+.my-onsite.compact .mo-lec { gap: 2px; }
+.mo-chip { border: 0; font: inherit; font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.mo-chip .mc-t { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mo-chip .mo-count { flex: none; margin-left: auto; font-size: 11px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mo-chip .mo-count.all { color: var(--done); }
+.my-onsite.compact .osc { padding: 4px 4px 4px 6px; }

@@ -12,13 +12,15 @@ type Props = {
   /** 관리자 편집: 항목 추가·삭제 */
   editing?: boolean;
   compact?: boolean;
+  /** 누구나 할 일을 더할 수 있게 '+ 할 일 추가'를 보여 줌 */
+  canAdd?: boolean;
 };
 
 /** 현장 강의 하위 업무: 과제 배부·시험. 그날 출근한 사람이 체크 */
-export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, compact = false }: Props) {
+export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, compact = false, canAdd = false }: Props) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [kind, setKind] = useState<'task' | 'test'>('task');
+  const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');
   const toast = useToast();
   const run = (fn: () => Promise<{ error?: string } | null | undefined | void>, ok?: string) => start(async () => {
@@ -26,7 +28,8 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
     setError(res && 'error' in res && res.error ? res.error : null);
     if (!(res && 'error' in res && res.error) && ok) toast(ok);
   });
-  if (!items.length && !editing) return null;
+  if (!items.length && !editing && !canAdd) return null;
+  const showForm = editing || adding;
   return (
     <div className={`osc${compact ? ' compact' : ''}`}>
       <ul className="osc-list">
@@ -44,14 +47,14 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
           </li>
         ))}
       </ul>
-      {editing && (
-        <form className="osc-add" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; run(() => addOnsiteItemAction({ date, slot, kind, text }), '추가했습니다'); setText(''); }}>
-          <select value={kind} onChange={(e) => setKind(e.target.value as 'task' | 'test')} aria-label="종류">
-            <option value="task">과제</option><option value="test">시험</option>
-          </select>
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가" maxLength={100} aria-label="할 일 내용" />
+      {showForm ? (
+        <form className="osc-add" onSubmit={(e) => { e.preventDefault(); if (!text.trim()) return; run(() => addOnsiteItemAction({ date, slot, kind: 'task', text }), '추가했습니다'); setText(''); }}>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가" maxLength={100} aria-label="할 일 내용" autoFocus={adding} />
           <button className="btn small" disabled={pending || !text.trim()}>추가</button>
+          {adding && !editing && <button type="button" className="btn small" onClick={() => { setAdding(false); setText(''); }}>닫기</button>}
         </form>
+      ) : canAdd && (
+        <button type="button" className="osc-more" onClick={() => setAdding(true)}>+ 할 일 추가</button>
       )}
       {error && <p className="msg error">{error}</p>}
     </div>

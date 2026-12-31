@@ -154,16 +154,16 @@ function LectureDay({ date, lec, members, editing, me, isAdmin }: { date: string
       <ul className="os-people">
         {lec.staff.map((x) => (
           <li key={x.id} className={x.id === me.id ? 'me' : undefined}>
-            <Person name={x.name} size={20} />{x.added && <><span className="os-badge on">추가</span><X id={x.id} name={x.name} /></>}
+            <Person name={x.name} size={20} />{x.added && <X id={x.id} name={x.name} />}
           </li>
         ))}
         {lec.off.map((x) => (
           <li key={x.id} className="off">
-            <Person name={x.name} size={20} /><span className="os-badge off">빠짐</span>{x.note && <span className="muted os-note">{x.note}</span>}<X id={x.id} name={x.name} />
+            <Person name={x.name} size={20} />{x.note && <span className="muted os-note">{x.note}</span>}<X id={x.id} name={x.name} />
           </li>
         ))}
       </ul>
-      <OnsiteChecklist date={date} slot={lec.slot} items={lec.items} canCheck={isAdmin || lec.staff.some((x) => x.id === me.id)} editing={editing} />
+      <OnsiteChecklist date={date} slot={lec.slot} items={lec.items} canCheck={isAdmin || lec.staff.some((x) => x.id === me.id)} editing={editing} canAdd />
       {editing && <ChangeForm date={date} lec={lec} members={members} />}
       {error && <p className="msg error">{error}</p>}
     </div>
