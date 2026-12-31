@@ -124,7 +124,18 @@ export const DEFAULT_SETS: { set: number; from: string; items: readonly { tag: s
   ] },
   // 성취도 문자는 첫 주(12/31~1/6) 빼고
   { set: 2, from: '2027-01-07', items: [{ tag: '문자', text: '성취도' }] },
+  { set: 3, from: '2026-12-31', items: [{ tag: '출결', text: '엑셀' }, { tag: '출결', text: '조교실 사이트' }] },
+  // OMR 스캔도 시험이 없는 첫 주는 빼고
+  { set: 4, from: '2027-01-07', items: [{ tag: '검사', text: 'OMR 스캔' }] },
 ];
+/** 보여 주는 순서: 종류별(배포 → 시험 → 출결 → 문자 → 기타), 같은 종류 안에서는 정한 순서 */
+const TAG_ORDER = ['배포', '단어 시험', '모의고사', '검사', '출결', '문자'];
+const tagRank = (tag: string | null, kind: string) => {
+  const t = tag ?? (kind === 'test' ? '단어 시험' : '배포'); // 종류 없는 할 일은 배포와 같이
+  if (t === '기타') return 90;
+  const i = t ? TAG_ORDER.indexOf(t) : -1;
+  return i >= 0 ? i : 50; // 직접 적은 종류는 문자와 기타 사이
+};
 const DEFAULTS_FROM = '2026-12-31';
 const wantsDefaults = (title: string) => !title.includes('최러기');
 
@@ -185,6 +196,7 @@ async function listItems(db: Db, from: string, to: string): Promise<{ date: stri
   }).from(onsiteItems).leftJoin(users, eq(users.id, onsiteItems.doneBy))
     .where(and(gte(onsiteItems.date, from), lte(onsiteItems.date, to)))
     .orderBy(asc(onsiteItems.date), asc(onsiteItems.sort), asc(onsiteItems.id));
+  rows.sort((a, b) => tagRank(a.tag, a.kind) - tagRank(b.tag, b.kind)); // 안정 정렬이라 같은 종류는 sort 순서 그대로
   return rows.map((r) => ({ date: r.date, slot: r.slot, lectureId: r.lectureId, item: { id: r.id, kind: r.kind, tag: r.tag, text: r.text, done: r.doneAt ? { by: r.by, at: r.doneAt.toISOString() } : null } }));
 }
 
@@ -226,6 +238,12 @@ export async function updateItem(db: Db, itemId: number, input: { text: string; 
   if (tag && tag.length > 8) throw new AppError('invalid', '종류는 8자 이하로 적어 주세요');
   const r = await db.update(onsiteItems).set({ text, tag, kind: tag === '단어 시험' ? 'test' : 'task' }).where(eq(onsiteItems.id, itemId)).returning({ id: onsiteItems.id });
   if (!r.length) throw new AppError('not_found', '없는 항목입니다');
+}
+
+/** 순서 바꾸기: 받은 순서대로 sort를 다시 매긴다 */
+export async function reorderItems(db: Db, ids: number[]): Promise<void> {
+  const uniq = [...new Set(ids)].slice(0, 200);
+  for (const [i, id] of uniq.entries()) await db.update(onsiteItems).set({ sort: (i + 1) * 10 }).where(eq(onsiteItems.id, id));
 }
 
 export async function deleteItem(db: Db, itemId: number): Promise<void> {

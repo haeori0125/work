@@ -1568,3 +1568,14 @@ button.osc-t { border: 0; background: none; padding: 0; margin: 0; font: inherit
 .mo-lec.open { gap: 0; }
 .mo-body .osc { padding-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .mo-body { transition: none; } }
+/* 수정·삭제·취소: 할 일 줄과 구분되는 회색 띠 */
+.osc-menu { margin: 4px 0 2px 26px; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--line) 45%, var(--surface)); flex-basis: calc(100% - 26px); box-sizing: border-box; }
+.osc.compact .osc-menu { margin-left: 18px; padding: 5px 6px; flex-basis: calc(100% - 18px); }
+.osc-menu button { height: 26px; padding: 0 11px; border-color: transparent; }
+/* 꾹 눌러 순서 바꾸기 */
+.osc-list li { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: background .15s, box-shadow .15s; border-radius: 6px; }
+.osc-list.sorting li { cursor: grabbing; }
+.osc-list li.dragging { background: var(--surface); box-shadow: 0 2px 10px rgba(0,0,0,.14); position: relative; z-index: 1; }
+.osc-list li > button.osc-t { flex: 1 1 0; }
+.osc-list li > .osc-by { flex: none; }
+.osc .osc-list li > button.osc-t { flex: 1 1 0; width: auto; }

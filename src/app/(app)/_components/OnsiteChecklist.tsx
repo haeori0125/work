@@ -1,7 +1,7 @@
 'use client';
 
-import { useOptimistic, useState, useTransition } from 'react';
-import { addOnsiteItemAction, deleteOnsiteItemAction, setOnsiteItemDoneAction, updateOnsiteItemAction } from '@/app/actions/onsite';
+import { useEffect, useOptimistic, useRef, useState, useTransition } from 'react';
+import { addOnsiteItemAction, deleteOnsiteItemAction, reorderOnsiteItemsAction, setOnsiteItemDoneAction, updateOnsiteItemAction } from '@/app/actions/onsite';
 import type { OnsiteItem, Slot } from '@/lib/onsite-shared';
 import { ITEM_TAGS } from '@/lib/onsite-shared';
 import { MiniAvatar } from '@/app/_ui/AvatarContext';
@@ -56,13 +56,71 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
     setError(res && 'error' in res && res.error ? res.error : null);
     if (!(res && 'error' in res && res.error) && ok) toast(ok);
   });
+  // 꾹 눌러(0.4초) 끌어서 순서 바꾸기
+  const [order, setOrder] = useState<number[] | null>(null);
+  const [dragId, setDragId] = useState<number | null>(null);
+  const press = useRef<{ id: number; x: number; y: number; t: ReturnType<typeof setTimeout> } | null>(null);
+  const dragged = useRef(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  const shown = order ? order.map((id) => items.find((x) => x.id === id)).filter((x): x is OnsiteItem => !!x) : items;
+  useEffect(() => {
+    if (dragId === null) return;
+    const stopScroll = (e: TouchEvent) => e.preventDefault();
+    const move = (e: PointerEvent) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('li[data-id]') as HTMLElement | null;
+      if (!el || !listRef.current?.contains(el)) return;
+      const over = Number(el.dataset.id);
+      if (over === dragId) return;
+      setOrder((cur) => {
+        const ids = cur ?? items.map((x) => x.id);
+        const from = ids.indexOf(dragId), to = ids.indexOf(over);
+        if (from < 0 || to < 0) return cur;
+        const next = [...ids]; next.splice(from, 1); next.splice(to, 0, dragId);
+        return next;
+      });
+    };
+    const up = () => {
+      setDragId(null);
+      setOrder((cur) => {
+        if (cur && cur.join() !== items.map((x) => x.id).join()) run(() => reorderOnsiteItemsAction(cur));
+        return cur;
+      });
+    };
+    document.addEventListener('touchmove', stopScroll, { passive: false });
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      document.removeEventListener('touchmove', stopScroll);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragId]);
+  // 서버에서 새 목록이 오면 임시 순서는 버린다
+  const itemsKey = items.map((x) => x.id).join();
+  const [seenKey, setSeenKey] = useState(itemsKey);
+  if (seenKey !== itemsKey) { setSeenKey(itemsKey); setOrder(null); }
+  const pressStart = (id: number) => (e: React.PointerEvent) => {
+    if (edit || e.button > 0) return;
+    const t = setTimeout(() => { dragged.current = true; setMenu(null); setDragId(id); navigator.vibrate?.(15); }, 400);
+    press.current = { id, x: e.clientX, y: e.clientY, t };
+  };
+  const pressMove = (e: React.PointerEvent) => {
+    const p0 = press.current;
+    if (p0 && dragId === null && Math.hypot(e.clientX - p0.x, e.clientY - p0.y) > 8) { clearTimeout(p0.t); press.current = null; }
+  };
+  const pressEnd = () => { if (press.current) clearTimeout(press.current.t); press.current = null; };
   if (!items.length && !editing && !canAdd) return null;
   const showForm = editing || adding;
   return (
     <div className={`osc${compact ? ' compact' : ''}${rows ? ' rows' : ''}`}>
-      <ul className="osc-list">
-        {items.map((x) => { const isDone = optDone[x.id] ?? !!x.done; return (
-          <li key={x.id} className={isDone ? 'done' : undefined}>
+      <ul className={`osc-list${dragId !== null ? ' sorting' : ''}`} ref={listRef}>
+        {shown.map((x) => { const isDone = optDone[x.id] ?? !!x.done; return (
+          <li key={x.id} data-id={x.id} className={`${isDone ? 'done' : ''}${dragId === x.id ? ' dragging' : ''}`.trim() || undefined}
+            onPointerDown={pressStart(x.id)} onPointerMove={pressMove} onPointerUp={pressEnd} onPointerCancel={pressEnd}
+            onContextMenu={(e) => e.preventDefault()}>
             <button type="button" className={`check${compact ? ' small' : ''}${isDone ? ' done' : ''}`} disabled={!canCheck}
               aria-pressed={isDone} aria-label={`${x.kind === 'test' ? '시험 ' : ''}${x.text} ${isDone ? '완료 취소' : '완료'}`}
               title={canCheck ? (isDone ? `${x.done?.by ?? ''} 완료 · 누르면 취소` : '완료로 체크') : '그날 출근하는 사람만 체크할 수 있어요'}
@@ -77,13 +135,13 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
               </form>
             ) : (
               <>
-                <button type="button" className="osc-t" title={x.text} aria-haspopup="menu" aria-expanded={menu === x.id} onClick={() => setMenu(menu === x.id ? null : x.id)}>{x.text}</button>
+                <button type="button" className="osc-t" title={x.text} aria-haspopup="menu" aria-expanded={menu === x.id} onClick={() => { if (dragged.current) { dragged.current = false; return; } setMenu(menu === x.id ? null : x.id); }}>{x.text}</button>
                 {isDone && x.done?.by && (rows
                   ? <span className="osc-by" title={`${x.done.by} 완료`}><MiniAvatar name={x.done.by} size={16} />{x.done.by}</span>
                   : !compact && <span className="muted osc-by">{x.done.by}</span>)}
               </>
             )}
-            {menu === x.id && !edit && (
+            {menu === x.id && !edit && dragId === null && (
               <span className="osc-menu" role="menu">
                 <button type="button" role="menuitem" onClick={() => { setMenu(null); setEdit({ id: x.id, text: x.text, tag: x.tag ?? (x.kind === 'test' ? '단어 시험' : '') }); }}>수정</button>
                 <button type="button" role="menuitem" className="danger" disabled={pending} onClick={() => { setMenu(null); if (confirm(`'${x.text}'을(를) 지울까요?`)) run(() => deleteOnsiteItemAction(x.id), '지웠습니다'); }}>삭제</button>

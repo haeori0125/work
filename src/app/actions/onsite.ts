@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { getDb } from '@/db';
-import { addItem, createLecture, deleteItem, updateItem, deleteLecture, setChange, setItemDone, updateLecture, type LectureInput } from '@/lib/onsite';
+import { addItem, createLecture, deleteItem, reorderItems, updateItem, deleteLecture, setChange, setItemDone, updateLecture, type LectureInput } from '@/lib/onsite';
 import { AppError } from '@/lib/errors';
 import { requireActionAdmin, requireActionUser } from '@/server/session';
 import { runAction, type ActionResult } from './result';
@@ -73,6 +73,15 @@ export async function updateOnsiteItemAction(itemId: number, input: { text: stri
   return runAction(async () => {
     await requireActionUser();
     await updateItem(await getDb(), itemId, input);
+    done();
+  });
+}
+
+export async function reorderOnsiteItemsAction(ids: number[]): Promise<ActionResult> {
+  return runAction(async () => {
+    await requireActionUser();
+    if (!Array.isArray(ids) || ids.some((x) => !Number.isInteger(x))) throw new AppError('invalid', '순서가 올바르지 않습니다');
+    await reorderItems(await getDb(), ids);
     done();
   });
 }

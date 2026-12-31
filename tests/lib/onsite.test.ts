@@ -101,7 +101,7 @@ describe('onsite lecture sub-items (과제·시험)', () => {
   it('comes with the Jan–Feb 2027 schedule already loaded', async () => {
     await lec({ title: '강남', weekday: 3, slot: 'eve', startDate: '2026-12-31', endDate: '2027-02-28' });
     const [d] = await getOnsiteDays(db, '2027-01-07', '2027-01-07');
-    expect(d.lectures[0].items.map((x) => `${x.kind}:${x.text}`)).toEqual(['task:HUMAN 1호 - WEEK ②', 'task:기초 151-300', 'test:필요필수 1-150', 'task:과제 안내', 'task:결석생', 'task:신규생', 'task:결석생 자료', 'task:주차 등록', 'task:성취도']);
+    expect(d.lectures[0].items.map((x) => `${x.kind}:${x.text}`)).toEqual(['task:HUMAN 1호 - WEEK ②', 'task:기초 151-300', 'task:결석생 자료', 'test:필요필수 1-150', 'task:OMR 스캔', 'task:엑셀', 'task:조교실 사이트', 'task:과제 안내', 'task:결석생', 'task:신규생', 'task:성취도', 'task:주차 등록']);
   });
 
   it('gives every lecture except 최러기 the default 문자 tasks once, only on that lecture', async () => {
@@ -117,7 +117,7 @@ describe('onsite lecture sub-items (과제·시험)', () => {
     expect(d.lectures.find((l) => l.title === '강남')!.items.filter((x) => x.tag === '문자').map((x) => x.text)).toEqual(['과제 안내', '결석생', '성취도']);
     // 첫 주에는 성취도 없음
     const [w1] = await getOnsiteDays(db, '2026-12-31', '2026-12-31');
-    expect(w1.lectures.find((l) => l.title === '강남')!.items.some((x) => x.text === '성취도')).toBe(false);
+    expect(w1.lectures.find((l) => l.title === '강남')!.items.some((x) => x.text === '성취도' || x.text === 'OMR 스캔')).toBe(false);
   });
 });
 
