@@ -4,13 +4,13 @@ import { useState, useTransition } from 'react';
 import { createSlackCodeAction, unlinkSlackAction } from '@/app/actions/slack';
 import { useToast } from '@/app/_ui/Toast';
 
-/** 설정 → 슬랙 연결: 코드를 받아 슬랙에 `/taskbot 연결 코드` 로 입력하면 연결된다 */
+/** 설정 → 슬랙 연결: 코드를 받아 슬랙에 `@taskbot 연결 코드` 를 보내면 연결된다(`/taskbot 연결 코드` 도 된다) */
 export function SlackPanel({ linked }: { linked: boolean }) {
   const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const toast = useToast();
-  const line = code ? `/taskbot 연결 ${code}` : '';
+  const line = code ? `@taskbot 연결 ${code}` : '';
   return (
     <section className="panel set-card set-slack" aria-labelledby="h-slack">
       <h2 id="h-slack">슬랙 연결</h2>
@@ -22,10 +22,10 @@ export function SlackPanel({ linked }: { linked: boolean }) {
         </div>
       ) : (
         <>
-          <p className="muted" style={{ margin: 0 }}>연결하면 슬랙에서 <code>/taskbot 할 일</code> 로 바로 업무를 등록하고, 슬랙 메시지의 완료 버튼으로 체크할 수 있어요.</p>
+          <p className="muted" style={{ margin: 0 }}>연결하면 슬랙에서 <code>@taskbot</code> 으로 업무를 묻고 등록하고, 출근 일정과 남은 업무를 DM으로 받을 수 있어요.</p>
           {code ? (
             <div className="slack-code">
-              <p style={{ margin: 0 }}>슬랙 아무 채널에서 아래처럼 입력하세요. <code>@taskbot 연결 {code}</code> 처럼 봇을 불러도 돼요. <span className="muted">(10분 안에)</span></p>
+              <p style={{ margin: 0 }}>아래 문장을 복사해서 슬랙 채널에 보내세요. <span className="muted">(10분 안에 · 한 번만 쓸 수 있어요)</span></p>
               <div className="slack-line">
                 <code>{line}</code>
                 <button type="button" className="btn small" onClick={() => { void navigator.clipboard?.writeText(line); toast('복사했어요'); }}>복사</button>

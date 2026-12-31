@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { tasks } from '@/db/schema';
+import { tasks, users } from '@/db/schema';
 import type { Db } from '@/db/types';
 import { listPendingRequests } from '@/lib/requests';
 import { createLinkCode } from '@/lib/slack-link';
@@ -441,6 +441,18 @@ describe('slack /task', () => {
     const v = out.blocks!.flatMap((b) => b.elements ?? []).find((e) => e.action_id === 'onsite_apply')!;
     await press('UMEM', v.value);
     expect(await staff()).toEqual([]);
+  });
+
+  it('links an account from a pasted plain-text "@taskbot 연결 123456" (not a real mention)', async () => {
+    const newbie = await makeUser(db, '새사람');
+    const { code } = await createLinkCode(db, newbie, ctx.now);
+    await run(onEvent({ type: 'event_callback', event: { type: 'message', channel_type: 'channel', channel: 'C1', user: 'UNEW', text: `@taskbot 연결 ${code}`, ts: '7.1' } }, ctx));
+    const [row] = await db.select({ s: users.slackUserId }).from(users).where(eq(users.id, newbie));
+    expect(row.s).toBe('UNEW');
+    // 진짜 멘션이 섞인 글은 app_mention 쪽이 맡으니 여기서는 그냥 둔다
+    calls = []; responses = [];
+    await run(onEvent({ type: 'event_callback', event: { type: 'message', channel_type: 'channel', channel: 'C1', user: 'UMEM', text: '<@UBOT> 내 업무', ts: '7.2' } }, ctx));
+    expect(calls).toEqual([]);
   });
 
   it('answers @Team Task mentions in the thread like /task (no modal there: create gives a button)', async () => {

@@ -354,6 +354,19 @@ export function onEvent(body: SlackEvent, ctx: SlackCtx): Handled {
       },
     };
   }
+  // 사이트에서 복사한 "@taskbot 연결 123456" 을 그냥 붙여 넣으면 진짜 멘션이 아니라 글자로 온다. 그래도 멘션처럼 처리한다
+  const plainCall = (e?.text ?? '').match(/^\s*@\s*taskbot\b[\s,:]*([\s\S]*)$/i);
+  if (body.type === 'event_callback' && e?.type === 'message' && (e.channel_type === 'channel' || e.channel_type === 'group')
+    && !e.bot_id && !e.subtype && e.user && e.channel && plainCall && !/<@[A-Z0-9]+>/.test(e.text ?? '')) {
+    const ev = e;
+    return {
+      reply: null,
+      later: async () => {
+        const h = onMention({ bot: '', channel: ev.channel!, user: ev.user!, text: plainCall[1].trim(), thread: ev.thread_ts ?? ev.ts ?? '', inThread: !!ev.thread_ts && ev.thread_ts !== ev.ts }, ctx);
+        await h.later?.();
+      },
+    };
+  }
   // 봇 DM에 사람이 쓴 글만(봇이 보낸 글·수정·삭제 알림은 무시)
   if (body.type !== 'event_callback' || e?.type !== 'message' || e.channel_type !== 'im' || e.bot_id || e.subtype || !e.user || !e.channel) return { reply: null };
   const channel = e.channel, slackUser = e.user, text = (e.text ?? '').trim();
