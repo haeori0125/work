@@ -34,7 +34,7 @@ export function MyOnsite({ date, lectures, compact = false }: { date: string; le
                 <Link href="/onsite" className="mc-onsite mo-chip" title={label}>
                   <span className="mc-pin" aria-hidden>현장</span>
                   <span className="mc-t">{l.title}</span>
-                  <span className="mo-slot">{SLOT_INFO[l.slot].label} {SLOT_INFO[l.slot].time}</span>
+                  <span className="mo-slot">{SLOT_INFO[l.slot].label}</span>
                   {l.items.length > 0 && <span className={`mo-count${done === l.items.length ? ' all' : ''}`}>{done}/{l.items.length}</span>}
                 </Link>
               )}

@@ -4,7 +4,6 @@ import { useOptimistic, useState, useTransition } from 'react';
 import { addOnsiteItemAction, deleteOnsiteItemAction, setOnsiteItemDoneAction } from '@/app/actions/onsite';
 import type { OnsiteItem, Slot } from '@/lib/onsite-shared';
 import { useToast } from '@/app/_ui/Toast';
-import { StatusTag } from './TaskTags';
 
 const hm = (iso: string) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Seoul' });
 
@@ -54,10 +53,10 @@ export function OnsiteChecklist({ date, slot, items, canCheck, editing = false, 
               onClick={() => toggle(x.id, !isDone)} />
             {x.kind === 'test' && <span className="osc-test">시험</span>}
             {rows ? (
-              <div className="osc-main">
+              <>
                 <span className="osc-t" title={x.text}>{x.text}</span>
-                {isDone && x.done?.by && <span className="meta tags"><StatusTag status="done" by={x.done.by} at={hm(x.done.at)} /></span>}
-              </div>
+                {isDone && x.done?.by ? <span className="osc-by">✓ {x.done.by} {hm(x.done.at)}</span> : <span />}
+              </>
             ) : (
               <>
                 <span className="osc-t" title={x.text}>{x.text}</span>
