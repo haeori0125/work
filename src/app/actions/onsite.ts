@@ -2,9 +2,9 @@
 
 import { revalidatePath } from 'next/cache';
 import { getDb } from '@/db';
-import { createLecture, deleteLecture, setChange, updateLecture, type LectureInput } from '@/lib/onsite';
+import { addItem, createLecture, deleteItem, deleteLecture, setChange, setItemDone, updateLecture, type LectureInput } from '@/lib/onsite';
 import { AppError } from '@/lib/errors';
-import { requireActionAdmin } from '@/server/session';
+import { requireActionAdmin, requireActionUser } from '@/server/session';
 import { runAction, type ActionResult } from './result';
 
 const done = () => revalidatePath('/', 'layout');
@@ -47,3 +47,29 @@ export async function saveChangeAction(input: { lectureId: number; date: string;
     done();
   });
 }
+
+/** 강의 하위 업무 체크/해제: 관리자 또는 그날 출근하는 사람 */
+export async function setOnsiteItemDoneAction(itemId: number, isDone: boolean): Promise<ActionResult> {
+  return runAction(async () => {
+    const user = await requireActionUser();
+    await setItemDone(await getDb(), user, itemId, isDone, new Date());
+    done();
+  });
+}
+
+export async function addOnsiteItemAction(input: { date: string; slot: string; kind: string; text: string }): Promise<ActionResult> {
+  return runAction(async () => {
+    await requireActionAdmin();
+    await addItem(await getDb(), input, new Date());
+    done();
+  });
+}
+
+export async function deleteOnsiteItemAction(itemId: number): Promise<ActionResult> {
+  return runAction(async () => {
+    await requireActionAdmin();
+    await deleteItem(await getDb(), itemId);
+    done();
+  });
+}
+

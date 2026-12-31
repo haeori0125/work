@@ -3,6 +3,8 @@ import type { TaskDefinition } from '@/lib/tasks';
 // 슬랙은 3초 안에 답을 받아야 해서, 바로 답할 것(reply)과 답한 뒤 할 일(later)을 나눠 돌려준다.
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { slackPosts, taskAssignees, taskParts, tasks, users } from '@/db/schema';
+import { getOnsiteDays } from '@/lib/onsite';
+import { SLOT_INFO } from '@/lib/onsite-shared';
 import type { Db } from '@/db/types';
 import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
@@ -915,18 +917,34 @@ async function morningMessage(ctx: SlackCtx, date?: string) {
   const today = kstDate(ctx.now);
   const day = date ?? today;
   // 오늘이면 지난 업무도, 다른 날이면 그날 할 일만
-  const [items, past] = await Promise.all([getTodayOccurrences(ctx.db, day), day === today ? getPastOccurrences(ctx.db, today) : Promise.resolve([])]);
-  const ids = [...new Set([...items, ...past].flatMap((o) => o.assignees.map((a) => a.id)))];
+  const [items, past, onsiteDay] = await Promise.all([getTodayOccurrences(ctx.db, day), day === today ? getPastOccurrences(ctx.db, today) : Promise.resolve([]),
+    day === today ? getOnsiteDays(ctx.db, day, day) : Promise.resolve([])]);
+  const lectures = (onsiteDay[0]?.lectures ?? []).filter((l) => l.staff.length || l.items.length);
+  const ids = [...new Set([...[...items, ...past].flatMap((o) => o.assignees.map((a) => a.id)), ...lectures.flatMap((l) => l.staff.map((p) => p.id))])];
   const rows = ids.length
     ? await ctx.db.select({ name: users.name, slack: users.slackUserId }).from(users).where(and(inArray(users.id, ids), isNotNull(users.slackUserId)))
     : [];
+  const mentionOf: Record<string, string> = Object.fromEntries(rows.map((r) => [r.name, r.slack!]));
   const msg = buildMorningPost({
     dateLabel: formatDateLabel(day), siteUrl: ctx.siteUrl, kind: day === today ? 'm' : `m@${day}`,
-    mentions: Object.fromEntries(rows.map((r) => [r.name, r.slack!])),
+    mentions: mentionOf,
     items: items.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), due: !!o.dueHere })),
     past: past.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), when: whenOf(o) })),
   });
-  return { today: items.length, past: past.length, msg };
+  // 오늘 현장 강의 출근(하위 할 일과 함께)을 할 일 목록 위에
+  if (lectures.length) {
+    const tag = (n: string) => (mentionOf[n] ? `<@${mentionOf[n]}>` : n);
+    const body = lectures.map((l) => {
+      const head = `• \`${SLOT_INFO[l.slot].label}\` ${l.title.trim().replace(/점$/, '')} | ${l.staff.length ? l.staff.map((p) => tag(p.name)).join(', ') : '출근 없음'}`;
+      const sub = l.items.map((x) => `        ${x.done ? '✅' : '▫️'} ${x.kind === 'test' ? '*시험* ' : ''}${x.text}`);
+      return [head, ...sub].join('\n');
+    }).join('\n');
+    const blocks = (msg as { blocks: Record<string, unknown>[] }).blocks;
+    const at = blocks.findIndex((b) => JSON.stringify(b).includes('📌'));
+    const block = { type: 'section', text: { type: 'mrkdwn', text: `🏫 *오늘 현장 강의*  ${lectures.length}\n${body}`.slice(0, 2900) } };
+    blocks.splice(at < 0 ? blocks.length : at, 0, block, { type: 'divider' });
+  }
+  return { today: items.length + lectures.length, past: past.length, msg };
 }
 
 /** 매일 아침: 정한 채널에 오늘 팀 전체 할 일 + 지난 업무(둘 다 없으면 안 올림). 올린 업무 수 */

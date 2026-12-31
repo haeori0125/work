@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '@/db/types';
-import { createLecture, deleteLecture, getOnsiteDays, listChanges, listLectures, setChange, updateLecture } from '@/lib/onsite';
+import { addItem, createLecture, deleteItem, deleteLecture, getOnsiteDays, listChanges, listLectures, setChange, setItemDone, updateLecture } from '@/lib/onsite';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
 
@@ -71,3 +71,37 @@ describe('onsite lectures', () => {
     expect((await listLectures(db, '2026-12-01', '2026-12-31')).some((x) => x.id === id)).toBe(false);
   });
 });
+
+describe('onsite lecture sub-items (과제·시험)', () => {
+  it('shows items under the lecture at that date and slot; only that day\'s staff or an admin can check them', async () => {
+    const id = await lec({ staffIds: [a] }); // 수요일 저녁
+    const t1 = await addItem(db, { date: '2026-12-02', slot: 'eve', kind: 'task', text: 'HUMAN 1호 - WEEK ①' }, NOW);
+    const t2 = await addItem(db, { date: '2026-12-02', slot: 'eve', kind: 'test', text: '필요필수 1-150' }, NOW);
+    await addItem(db, { date: '2026-12-02', slot: 'pm', kind: 'task', text: '오후 것' }, NOW); // 오후 강의가 없으니 안 보인다
+    let [day] = await getOnsiteDays(db, '2026-12-02', '2026-12-02');
+    expect(day.lectures[0].lectureId).toBe(id);
+    expect(day.lectures[0].items.map((x) => [x.kind, x.text, x.done])).toEqual([['task', 'HUMAN 1호 - WEEK ①', null], ['test', '필요필수 1-150', null]]);
+    // 출근 안 하는 사람은 못 체크, 출근하는 사람·관리자는 체크
+    expect(await codeOf(setItemDone(db, { id: b, role: 'member' }, t1, true, NOW))).toBe('forbidden');
+    await setItemDone(db, { id: a, role: 'member' }, t1, true, NOW);
+    await setItemDone(db, { id: admin, role: 'admin' }, t2, true, NOW);
+    [day] = await getOnsiteDays(db, '2026-12-02', '2026-12-02');
+    expect(day.lectures[0].items.map((x) => x.done?.by)).toEqual(['영희', '운영자']);
+    // 그날 대신 나온 사람도 체크할 수 있다
+    await setChange(db, admin, { lectureId: id, date: '2026-12-02', userId: b, kind: 'on' }, NOW);
+    await setItemDone(db, { id: b, role: 'member' }, t1, false, NOW);
+    [day] = await getOnsiteDays(db, '2026-12-02', '2026-12-02');
+    expect(day.lectures[0].items[0].done).toBeNull();
+    await deleteItem(db, t2);
+    [day] = await getOnsiteDays(db, '2026-12-02', '2026-12-02');
+    expect(day.lectures[0].items).toHaveLength(1);
+    expect(await codeOf(addItem(db, { date: '2026-12-02', slot: 'eve', kind: 'task', text: '  ' }, NOW))).toBe('invalid');
+  });
+
+  it('comes with the Jan–Feb 2027 schedule already loaded', async () => {
+    await lec({ title: '강남', weekday: 3, slot: 'eve', startDate: '2026-12-31', endDate: '2027-02-28' });
+    const [d] = await getOnsiteDays(db, '2027-01-07', '2027-01-07');
+    expect(d.lectures[0].items.map((x) => `${x.kind}:${x.text}`)).toEqual(['task:HUMAN 1호 - WEEK ②', 'task:기초 151-300', 'test:필요필수 1-150']);
+  });
+});
+

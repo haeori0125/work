@@ -7,7 +7,7 @@ import { createLinkCode } from '@/lib/slack-link';
 import { getOneOffOccurrence, setStatus } from '@/lib/tasks';
 import { notifyAssigned, onCommand, onEvent, onInteraction, sendDailyDigest, sendMorningPost, syncSlackMessage, type SlackClient, type SlackCtx } from '@/server/slack';
 import { createTask, listTaskDefinitions } from '@/lib/tasks';
-import { createLecture, getOnsiteDays, setChange } from '@/lib/onsite';
+import { addItem, createLecture, getOnsiteDays, setChange } from '@/lib/onsite';
 import { sendWeeklyOnsite } from '@/server/slack-more';
 import { createTestDb } from '../helpers/db';
 import { at, makeUser } from '../helpers/fixtures';
@@ -282,6 +282,18 @@ describe('slack /task', () => {
     ctx.now = at('2026-12-24T01:00:00Z');
     await syncSlackMessage(ctx, past.id);
     expect(calls.filter((c) => c.method === 'chat.update')).toEqual([]);
+  });
+
+  it('puts today\'s onsite lectures (staff + sub-items) at the top of the morning post', async () => {
+    await createLecture(db, { title: '강남점', weekday: 2, slot: 'eve', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
+    await addItem(db, { date: '2026-12-23', slot: 'eve', kind: 'task', text: 'HUMAN 1호 - WEEK ①' }, ctx.now);
+    await addItem(db, { date: '2026-12-23', slot: 'eve', kind: 'test', text: '필요필수 1-150' }, ctx.now);
+    expect(await sendMorningPost(ctx, 'CGEN')).toBe(1); // 할 일이 없어도 현장 강의가 있으면 올린다
+    const text = JSON.stringify(calls[0].body);
+    expect(text).toContain('오늘 현장 강의');
+    expect(text).toContain('`저녁` 강남 | <@UMEM>');
+    expect(text).toContain('▫️ HUMAN 1호 - WEEK ①');
+    expect(text).toContain('▫️ *시험* 필요필수 1-150');
   });
 
   it('list buttons in the morning post and evening DM finish that occurrence and redraw the list', async () => {

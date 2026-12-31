@@ -37,9 +37,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
   const gridWeeks: string[] = [];
   for (let w = gridStart; w <= range.to; w = addDays(w, 7)) gridWeeks.push(w);
   const gridLast = addDays(gridWeeks.at(-1)!, 6);
-  const [spans, onsite, past, day, weekly, week, posts, members, mine, ...monthWeeks] = await Promise.all([
+  const [spans, onsite, weekOnsite, past, day, weekly, week, posts, members, mine, ...monthWeeks] = await Promise.all([
     getPeriodSpans(db, gridStart, gridLast),
     getOnsiteDays(db, gridStart, gridLast),
+    getOnsiteDays(db, start < today ? start : today, addDays(start, 6) > today ? addDays(start, 6) : today),
     getPastOccurrences(db, today),
     getTodayOccurrences(db, today),
     getWeekGoals(db, start),
@@ -50,9 +51,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
     ...gridWeeks.map((w) => getWeekView(db, w)),
   ]);
   const v = (list: typeof day) => list.map((o) => toOccurrenceView(o, today));
+  // 그날 내가 출근하는 현장 강의(하위 할 일과 함께)
+  const mineOn = (date: string) => (weekOnsite.find((o) => o.date === date)?.lectures ?? []).filter((l) => l.staff.some((x) => x.id === user.id));
   const days = Object.entries(week).map(([date, items]) => ({
     date, dayNum: Number(date.slice(8)), weekday: WD[kstWeekday(date)],
     isToday: date === today, isPast: date < today, isSun: kstWeekday(date) === 6, items: v(items),
+    onsite: mineOn(date),
   }));
   const end = addDays(start, 6);
   const endLabel = start.slice(5, 7) === end.slice(5, 7) ? `${Number(end.slice(8))}일` : md(end);
@@ -80,7 +84,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
 
   return (
     <div className="home">
-      <TodayPanel dateLabel={dateLabel} past={v(past)} today={v(day)} me={me} todayDate={today} members={members.map((m) => ({ id: m.id, name: m.name }))}
+      <TodayPanel dateLabel={dateLabel} past={v(past)} today={v(day)} me={me} todayDate={today} onsite={mineOn(today)} members={members.map((m) => ({ id: m.id, name: m.name }))}
         myRequests={mine.map((r) => ({ id: r.id, title: r.editOf ? `[수정] ${r.title}` : r.title, status: r.status, wantedLabel: r.wantedDate ? formatDateLabel(r.wantedDate) : null }))} />
       <div className="home-right">
         <WeekPanel rangeLabel={rangeLabel} rangeShort={rangeShort} prevWeek={addDays(start, -7)} nextWeek={addDays(start, 7)} isThisWeek={start === thisStart} monthQuery={keepMonth ? `&month=${keepMonth}` : ''} days={days} goals={v(weekly)} me={me} members={members.map((m) => m.name)} savedFilter={prefs.weekFilter} />

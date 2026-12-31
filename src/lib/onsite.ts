@@ -1,12 +1,12 @@
 import { and, asc, eq, gte, inArray, lte } from 'drizzle-orm';
-import { onsiteLectureChanges, onsiteLectures, onsiteLectureStaff, users } from '@/db/schema';
+import { onsiteItems, onsiteLectureChanges, onsiteLectures, onsiteLectureStaff, users } from '@/db/schema';
 import type { Db } from '@/db/types';
 import { AppError } from './errors';
-import type { Change, Lecture, OnsiteDay, Slot } from './onsite-shared';
+import type { Change, Lecture, OnsiteDay, OnsiteItem, Slot } from './onsite-shared';
 import { addDays, kstWeekday } from './time';
 
 export { SLOTS, SLOT_INFO, WEEKDAYS } from './onsite-shared';
-export type { Change, DayLecture, Lecture, OnsiteDay, Person, Slot } from './onsite-shared';
+export type { Change, DayLecture, Lecture, OnsiteDay, OnsiteItem, Person, Slot } from './onsite-shared';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (d: string) => DATE_RE.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
@@ -117,7 +117,7 @@ export async function listChanges(db: Db, from: string, to: string): Promise<Cha
 
 /** 날짜마다 열리는 강의와 실제 출근(담당 − 빠짐 + 추가) */
 export async function getOnsiteDays(db: Db, from: string, to: string): Promise<OnsiteDay[]> {
-  const [lectures, changes] = await Promise.all([listLectures(db, from, to), listChanges(db, from, to)]);
+  const [lectures, changes, items] = await Promise.all([listLectures(db, from, to), listChanges(db, from, to), listItems(db, from, to)]);
   const days: OnsiteDay[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const wd = kstWeekday(d);
@@ -133,9 +133,54 @@ export async function getOnsiteDays(db: Db, from: string, to: string): Promise<O
             ...here.filter((c) => c.kind === 'on').map((c) => ({ ...c.user, added: true, note: c.note })),
           ].sort(byName),
           off: here.filter((c) => c.kind === 'off').map((c) => ({ ...c.user, note: c.note })),
+          items: items.filter((x) => x.date === d && x.slot === l.slot).map((x) => x.item),
         };
       }),
     });
   }
   return days;
 }
+
+// ── 강의 하위 업무(과제·시험) ─────────────────────────────
+/** 날짜·시간대에 붙은 하위 업무. 그날 그 시간대 강의 아래에 보인다 */
+async function listItems(db: Db, from: string, to: string): Promise<{ date: string; slot: Slot; item: OnsiteItem }[]> {
+  const rows = await db.select({
+    id: onsiteItems.id, date: onsiteItems.date, slot: onsiteItems.slot, kind: onsiteItems.kind, text: onsiteItems.text,
+    doneAt: onsiteItems.doneAt, by: users.name,
+  }).from(onsiteItems).leftJoin(users, eq(users.id, onsiteItems.doneBy))
+    .where(and(gte(onsiteItems.date, from), lte(onsiteItems.date, to)))
+    .orderBy(asc(onsiteItems.date), asc(onsiteItems.sort), asc(onsiteItems.id));
+  return rows.map((r) => ({ date: r.date, slot: r.slot, item: { id: r.id, kind: r.kind, text: r.text, done: r.doneAt ? { by: r.by, at: r.doneAt.toISOString() } : null } }));
+}
+
+/** 체크할 수 있는 사람: 관리자, 또는 그날 그 시간대 강의에 출근하는 사람 */
+async function canTouchItem(db: Db, user: { id: number; role: string }, date: string, slot: Slot): Promise<boolean> {
+  if (user.role === 'admin') return true;
+  const [day] = await getOnsiteDays(db, date, date);
+  return !!day?.lectures.some((l) => l.slot === slot && l.staff.some((p) => p.id === user.id));
+}
+
+export async function setItemDone(db: Db, user: { id: number; role: string }, itemId: number, done: boolean, now: Date): Promise<void> {
+  const [it] = await db.select().from(onsiteItems).where(eq(onsiteItems.id, itemId));
+  if (!it) throw new AppError('not_found', '없는 항목입니다');
+  if (!(await canTouchItem(db, user, it.date, it.slot))) throw new AppError('forbidden', '그날 출근하는 사람만 체크할 수 있어요');
+  await db.update(onsiteItems).set(done ? { doneBy: user.id, doneAt: now } : { doneBy: null, doneAt: null }).where(eq(onsiteItems.id, itemId));
+}
+
+export async function addItem(db: Db, input: { date: string; slot: string; kind: string; text: string }, now: Date): Promise<number> {
+  const text = input.text.trim();
+  if (!isDate(input.date)) throw new AppError('invalid', '날짜가 올바르지 않습니다');
+  if (!isSlot(input.slot)) throw new AppError('invalid', '시간대가 올바르지 않습니다');
+  if (input.kind !== 'task' && input.kind !== 'test') throw new AppError('invalid', '종류가 올바르지 않습니다');
+  if (!text) throw new AppError('invalid', '내용을 입력하세요');
+  if (text.length > 100) throw new AppError('invalid', '내용은 100자 이하로 입력하세요');
+  const same = await db.select({ sort: onsiteItems.sort }).from(onsiteItems).where(and(eq(onsiteItems.date, input.date), eq(onsiteItems.slot, input.slot)));
+  const sort = same.reduce((m, r) => Math.max(m, r.sort + 1), 0);
+  const [row] = await db.insert(onsiteItems).values({ date: input.date, slot: input.slot, kind: input.kind, text, sort, createdAt: now }).returning({ id: onsiteItems.id });
+  return row.id;
+}
+
+export async function deleteItem(db: Db, itemId: number): Promise<void> {
+  await db.delete(onsiteItems).where(eq(onsiteItems.id, itemId));
+}
+

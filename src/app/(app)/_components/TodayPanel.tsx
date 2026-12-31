@@ -3,6 +3,8 @@ import { PlusIcon } from '@/app/_ui/icons';
 import type { OccurrenceView } from '@/lib/view';
 import { RequestTask, type MyRequest } from './RequestTask';
 import { TaskItem } from './TaskItem';
+import type { DayLecture } from '@/lib/onsite-shared';
+import { MyOnsite } from './MyOnsite';
 
 type Props = {
   dateLabel: string;
@@ -12,9 +14,11 @@ type Props = {
   myRequests: MyRequest[];
   members: { id: number; name: string }[];
   todayDate: string;
+  /** 오늘 내가 출근하는 현장 강의 */
+  onsite?: DayLecture[];
 };
 
-export function TodayPanel({ dateLabel, past, today, me, myRequests, members, todayDate }: Props) {
+export function TodayPanel({ dateLabel, past, today, me, myRequests, members, todayDate, onsite = [] }: Props) {
   const left = today.filter((o) => o.status !== 'done').length;
   const doing = today.filter((o) => o.status === 'doing').length;
   return (
@@ -31,6 +35,12 @@ export function TodayPanel({ dateLabel, past, today, me, myRequests, members, to
         <section aria-label="지난 업무">
           <div className="group-label warn">지난 업무</div>
           <ul className="rows">{past.map((o) => <TaskItem key={`${o.taskId}-${o.occurrenceKey}`} occ={o} me={me} showDate />)}</ul>
+        </section>
+      )}
+      {onsite.length > 0 && (
+        <section aria-label="오늘 현장 강의">
+          <div className="group-label">오늘 현장 강의</div>
+          <MyOnsite date={todayDate} lectures={onsite} />
         </section>
       )}
       <section aria-label="오늘 업무">

@@ -1,4 +1,5 @@
 'use client';
+import { OnsiteChecklist } from '../_components/OnsiteChecklist';
 import { useSlide } from '@/app/_ui/useSlide';
 
 import Link from 'next/link';
@@ -131,15 +132,15 @@ function DayPanel({ day, members, isAdmin, me }: { day: Day; members: { id: numb
     <aside className="os-day" aria-label={`${day.label} 출근`}>
       <div className="os-day-head">
         <b>{day.label}</b>
-        {isAdmin && day.lectures.length > 0 && <button type="button" className="btn small" onClick={() => setEditing(!editing)}>{editing ? '완료' : '변동 입력'}</button>}
+        {isAdmin && day.lectures.length > 0 && <button type="button" className="btn small" onClick={() => setEditing(!editing)}>{editing ? '완료' : '편집'}</button>}
       </div>
       {day.lectures.length === 0 && <p className="muted os-none">이 날은 현장 강의가 없어요</p>}
-      {day.lectures.map((l) => <LectureDay key={l.lectureId} date={day.date} lec={l} members={members} editing={editing} me={me} />)}
+      {day.lectures.map((l) => <LectureDay key={l.lectureId} date={day.date} lec={l} members={members} editing={editing} me={me} isAdmin={isAdmin} />)}
     </aside>
   );
 }
 
-function LectureDay({ date, lec, members, editing, me }: { date: string; lec: DayLecture; members: { id: number; name: string }[]; editing: boolean; me: { id: number } }) {
+function LectureDay({ date, lec, members, editing, me, isAdmin }: { date: string; lec: DayLecture; members: { id: number; name: string }[]; editing: boolean; me: { id: number }; isAdmin: boolean }) {
   const { pending, error, run } = useRun();
   const slot = SLOT_INFO[lec.slot];
   const undo = (userId: number) => run(() => setChangeAction({ lectureId: lec.lectureId, date, userId, kind: null }), '되돌렸습니다');
@@ -162,6 +163,7 @@ function LectureDay({ date, lec, members, editing, me }: { date: string; lec: Da
           </li>
         ))}
       </ul>
+      <OnsiteChecklist date={date} slot={lec.slot} items={lec.items} canCheck={isAdmin || lec.staff.some((x) => x.id === me.id)} editing={editing} />
       {editing && <ChangeForm date={date} lec={lec} members={members} />}
       {error && <p className="msg error">{error}</p>}
     </div>

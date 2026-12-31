@@ -1,4 +1,6 @@
 'use client';
+import type { DayLecture } from '@/lib/onsite-shared';
+import { MyOnsite } from './MyOnsite';
 import { useSlide } from '@/app/_ui/useSlide';
 
 import Link from 'next/link';
@@ -12,6 +14,8 @@ import { WeekFilter } from './WeekFilter';
 
 export type WeekDay = {
   date: string; dayNum: number; weekday: string; isToday: boolean; isPast: boolean; isSun: boolean; items: OccurrenceView[];
+  /** 그날 내가 출근하는 현장 강의 */
+  onsite?: DayLecture[];
 };
 
 type Props = {
@@ -98,7 +102,8 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
                   <span className="d">{d.dayNum}</span><span className="w">{d.weekday}</span>
                   <span className="c">{d.items.length ? `${done}/${d.items.length}` : ''}</span>
                 </div>
-                {d.items.length === 0 ? <div className="empty-day">업무 없음</div> : (
+                {d.onsite && <MyOnsite date={d.date} lectures={d.onsite} compact />}
+                {d.items.length === 0 ? (d.onsite?.length ? null : <div className="empty-day">업무 없음</div>) : (
                   <ul className="items">
                     {d.items.map((o) => (
                       <li key={`${o.taskId}-${o.occurrenceKey}`} className={`item ${o.status}${o.dueHere ? ' due-item' : ''}`}>

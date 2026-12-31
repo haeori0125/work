@@ -247,3 +247,16 @@ export const onsiteLectureChanges = pgTable('onsite_lecture_changes', {
   createdBy: integer('created_by').notNull().references(() => users.id),
   createdAt: ts('created_at').notNull(),
 }, (t) => [unique('onsite_lecture_changes_one').on(t.lectureId, t.date, t.userId), index('onsite_lecture_changes_date').on(t.date)]);
+
+/** 현장 강의 하위 업무: 그날 그 시간대(오후·저녁) 강의에서 할 일(과제 배부·시험). 그날 출근한 사람이 체크한다 */
+export const onsiteItems = pgTable('onsite_items', {
+  id: serial('id').primaryKey(),
+  date: text('date').notNull(),
+  slot: text('slot', { enum: ['pm', 'eve'] }).notNull(),
+  kind: text('kind', { enum: ['task', 'test'] }).notNull(),
+  text: text('text').notNull(),
+  sort: integer('sort').notNull().default(0),
+  doneBy: integer('done_by').references(() => users.id, { onDelete: 'set null' }),
+  doneAt: ts('done_at'),
+  createdAt: ts('created_at').notNull(),
+}, (t) => [index('onsite_items_date').on(t.date, t.slot)]);
