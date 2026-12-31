@@ -51,8 +51,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
     ...gridWeeks.map((w) => getWeekView(db, w)),
   ]);
   const v = (list: typeof day) => list.map((o) => toOccurrenceView(o, today));
-  // 그날 내가 출근하는 현장 강의(하위 할 일과 함께)
-  const mineOn = (date: string) => (weekOnsite.find((o) => o.date === date)?.lectures ?? []).filter((l) => l.staff.some((x) => x.id === user.id));
+  // 그날 내가 출근하는 현장 강의 중 하위 할 일이 있는 것만
+  const mineOn = (date: string) => (weekOnsite.find((o) => o.date === date)?.lectures ?? []).filter((l) => l.items.length > 0 && l.staff.some((x) => x.id === user.id));
   const days = Object.entries(week).map(([date, items]) => ({
     date, dayNum: Number(date.slice(8)), weekday: WD[kstWeekday(date)],
     isToday: date === today, isPast: date < today, isSun: kstWeekday(date) === 6, items: v(items),
