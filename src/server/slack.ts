@@ -4,7 +4,6 @@ import type { TaskDefinition } from '@/lib/tasks';
 import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { slackPosts, taskAssignees, taskParts, tasks, users } from '@/db/schema';
 import { getOnsiteDays } from '@/lib/onsite';
-import { SLOT_INFO } from '@/lib/onsite-shared';
 import type { Db } from '@/db/types';
 import { AppError } from '@/lib/errors';
 import { listActiveMembers } from '@/lib/members';
