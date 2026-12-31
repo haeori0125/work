@@ -39,7 +39,10 @@ export function MyOnsite({ date, lectures, compact = false }: { date: string; le
                   <span className="mo-caret" aria-hidden>›</span>
                 </button>
               )}
-            {isOpen && <OnsiteChecklist date={date} slot={l.slot} items={l.items} canCheck compact={compact} canAdd rows={!compact} />}
+            {/* 펼칠 때도 접을 때도 부드럽게(높이 0 ↔ 내용 높이) */}
+            <div className="mo-body" aria-hidden={!isOpen} inert={!isOpen}>
+              <div><OnsiteChecklist date={date} slot={l.slot} items={l.items} canCheck compact={compact} canAdd rows={!compact} /></div>
+            </div>
           </div>
         );
       })}

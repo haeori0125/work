@@ -1559,3 +1559,12 @@ button.osc-t { border: 0; background: none; padding: 0; margin: 0; font: inherit
 .osc-edit .btn { flex: none; height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: 6px; }
 .osc-edit { flex: 1 1 0; }
 .osc-edit input.osc-edit-tag { width: 58px; }
+/* 현장 할 일 접기·펴기: 둘 다 애니메이션 */
+.mo-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .22s ease, opacity .18s ease; }
+.mo-body > div { min-height: 0; overflow: hidden; }
+.mo-lec.open .mo-body { grid-template-rows: 1fr; opacity: 1; }
+.mo-lec .mo-body .osc, .my-onsite.compact .mo-lec.open .osc, .p-today .mo-lec.open .osc { animation: none; }
+.mo-lec { gap: 0; }
+.mo-lec.open { gap: 0; }
+.mo-body .osc { padding-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .mo-body { transition: none; } }
