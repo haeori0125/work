@@ -4,7 +4,7 @@ import { after } from 'next/server';
 import { getDb } from '@/db';
 import { geminiFromEnv } from '@/lib/gemini';
 import { verifySlackSignature } from '@/lib/slack';
-import { notifyAssigned, siteUrlOf, slackFromEnv, syncSlackMessage, type Handled, type SlackCtx } from './slack';
+import { notifyAssigned, redrawMorningPost, siteUrlOf, slackFromEnv, syncSlackMessage, type Handled, type SlackCtx } from './slack';
 
 export async function handleSlack(req: Request, run: (body: string, ctx: SlackCtx) => Handled): Promise<Response> {
   const body = await req.text();
@@ -57,5 +57,19 @@ export function notifyAssignedLater(taskId: number, before: Set<number>, actorId
       await notifyAssigned(ctx, taskId, before, actorId);
       await syncSlackMessage(ctx, taskId);
     } catch (e) { console.error('[slack notify]', e); }
+  });
+}
+
+/** 현장 할 일·출근이 바뀐 뒤 오늘 아침 글을 다시 그리기(뒤에서, 실패해도 무시) */
+export function redrawMorningLater(): void {
+  if (!process.env.SLACK_BOT_TOKEN) return;
+  after(async () => {
+    try {
+      const slack = slackFromEnv();
+      if (!slack) return;
+      const h = await headers();
+      const siteUrl = process.env.SITE_URL || `https://${h.get('x-forwarded-host') ?? h.get('host') ?? ''}`;
+      await redrawMorningPost({ db: await getDb(), slack, now: new Date(), siteUrl });
+    } catch (e) { console.error('[slack morning redraw]', e); }
   });
 }

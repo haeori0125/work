@@ -6,8 +6,10 @@ import { addItem, createLecture, deleteItem, deleteLecture, setChange, setItemDo
 import { AppError } from '@/lib/errors';
 import { requireActionAdmin, requireActionUser } from '@/server/session';
 import { runAction, type ActionResult } from './result';
+import { redrawMorningLater } from '@/server/slack-route';
 
-const done = () => revalidatePath('/', 'layout');
+// 화면을 새로 그리고, 오늘 아침 슬랙 글(현장 강의·할 일)도 맞춘다
+const done = () => { revalidatePath('/', 'layout'); redrawMorningLater(); };
 
 export async function saveLectureAction(id: number | null, input: LectureInput): Promise<ActionResult> {
   return runAction(async () => {
