@@ -583,23 +583,20 @@ describe('slack /task', () => {
     expect(mine).toContain('4번'); // 1월 목요일 강남점: 1/7 14 21 28
   });
 
-  it('on Thursday morning posts this Thu~Wed onsite staff to the admin channel; other days nothing', async () => {
+  it('on Thursday morning DMs this Thu~Wed onsite staff to every linked member; other days nothing', async () => {
     const lec = await createLecture(db, { title: '강남점', weekday: 3, slot: 'pm', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
     const lec2 = await createLecture(db, { title: '대치점', weekday: 4, slot: 'eve', startDate: '2026-12-01', endDate: '2027-02-28', staffIds: [member] }, ctx.now);
     await setChange(db, admin, { lectureId: lec, date: '2026-12-24', userId: admin, kind: 'on' }, ctx.now); // 추가
     await setChange(db, admin, { lectureId: lec2, date: '2026-12-25', userId: member, kind: 'off', note: '병원' }, ctx.now); // 빠짐(사유)
     // 목요일이 아니면 안 올린다 (ctx.now 는 12/23(수))
-    expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(false);
+    expect(await sendWeeklyOnsite(ctx)).toBe(0);
     expect(calls).toEqual([]);
     ctx.now = at('2026-12-24T00:00:00Z'); // 12/24(목) 9시
-    expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(true);
+    expect(await sendWeeklyOnsite(ctx)).toBe(2);
     const body = JSON.stringify(calls[0].body);
-    expect(calls[0].body.channel).toBe('CADMIN');
     expect(body).toContain('12/24(목) ~ 12/30(수)');
-    // 같은 글을 슬랙을 연결한 팀원 모두에게 DM으로
-    const dms = calls.slice(1).filter((c) => c.method === 'chat.postMessage').map((c) => c.body.channel).sort();
-    expect(dms).toEqual(['UADMIN', 'UMEM']);
-    expect(JSON.stringify(calls[1].body)).toContain('12/24(목) ~ 12/30(수)');
+    // 채널에는 안 올리고, 슬랙을 연결한 팀원 모두에게 DM으로만
+    expect(calls.map((c) => c.body.channel).sort()).toEqual(['UADMIN', 'UMEM']);
     expect(body).not.toContain('강남점');
     expect(body).toContain('민지');
     expect(body).toContain('현장 강의 없음');
@@ -615,7 +612,7 @@ describe('slack /task', () => {
     await setChange(db, admin, { lectureId: lec3, date: '2026-12-26', userId: admin, kind: 'on', note: '학교 일정' }, ctx.now);
     await setChange(db, admin, { lectureId: lec2, date: '2026-12-25', userId: admin, kind: 'on', note: 'Slack' }, ctx.now);
     calls = [];
-    expect(await sendWeeklyOnsite(ctx, 'CADMIN')).toBe(true);
+    expect(await sendWeeklyOnsite(ctx)).toBe(2);
     const b2 = JSON.stringify(calls[0].body);
     expect(b2).toContain('12/26(토) `오후` 분당: 민지(학교 일정) → *운영자*');
     expect(b2).not.toContain('Slack');

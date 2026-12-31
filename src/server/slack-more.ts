@@ -771,18 +771,15 @@ export async function weeklyOnsiteMessage(ctx: SlackCtx, from: string, opt: { ch
 }
 
 /** 목요일이면 행정업무 채널에 이번 주(목~수) 출근을 올린다. 올렸으면 true */
-/** 매주 목요일 아침 9시: 그날(목)부터 수요일까지 출근을 올린다. 목요일이 아니면 안 올림 */
-export async function sendWeeklyOnsite(ctx: SlackCtx, channel: string, force = false): Promise<boolean> {
+/** 매주 목요일 아침 9시: 그날(목)부터 수요일까지 출근을 슬랙을 연결한 팀원 모두에게 DM으로만. 목요일이 아니면 안 보냄. 보낸 사람 수 */
+export async function sendWeeklyOnsite(ctx: SlackCtx, force = false): Promise<number> {
   const today = kstDate(ctx.now);
-  if (!force && kstWeekday(today) !== 3) return false;
+  if (!force && kstWeekday(today) !== 3) return 0;
   const { msg } = await weeklyOnsiteMessage(ctx, today, { label: '이번 주' });
-  const r = await ctx.slack.call('chat.postMessage', { channel, ...msg });
-  if (!r.ok) console.error(`[slack weekly onsite] 못 올렸어요: ${r.error}${r.error === 'not_in_channel' || r.error === 'channel_not_found' ? ' · 봇을 그 채널에 초대해 주세요' : ''}`);
-  await dmWeeklyOnsite(ctx, msg);
-  return !!r.ok;
+  return dmWeeklyOnsite(ctx, msg);
 }
 
-/** 같은 글을 슬랙을 연결한 팀원 모두에게 DM으로(한 사람이 실패해도 다음 사람은 보낸다) */
+/** 슬랙을 연결한 팀원 모두에게 DM으로(한 사람이 실패해도 다음 사람은 보낸다) */
 async function dmWeeklyOnsite(ctx: SlackCtx, msg: Msg): Promise<number> {
   const people = await ctx.db.select({ slack: users.slackUserId }).from(users).where(and(isNotNull(users.slackUserId), eq(users.status, 'active')));
   let sent = 0;
