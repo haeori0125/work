@@ -1539,3 +1539,9 @@ button.os-base-cell:hover { background: var(--surface-2); }
 }
 /* 오늘 칸에서 칩이 흰색이면 '현장' 라벨이 묻히지 않게 */
 .day.today .mo-chip .mc-pin { background: var(--soft); }
+/* 오늘 패널 현장 칩: 접었다 펴기 */
+.p-today .mo-chip { width: 100%; border: 0; cursor: pointer; text-align: left; font: inherit; }
+.p-today .mo-chip .mo-caret { flex: none; margin-left: 6px; color: var(--muted); font-size: 15px; line-height: 1; transition: transform .15s; }
+.p-today .mo-lec.open .mo-caret { transform: rotate(90deg); }
+.p-today .mo-lec.open .osc { animation: osc-open .2s ease-out; }
+@media (prefers-reduced-motion: reduce) { .p-today .mo-lec.open .osc { animation: none; } }
