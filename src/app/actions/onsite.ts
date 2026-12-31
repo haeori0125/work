@@ -58,7 +58,7 @@ export async function setOnsiteItemDoneAction(itemId: number, isDone: boolean): 
 }
 
 /** 할 일 추가는 누구나 */
-export async function addOnsiteItemAction(input: { date: string; slot: string; kind: string; text: string }): Promise<ActionResult> {
+export async function addOnsiteItemAction(input: { date: string; slot: string; kind: string; text: string; tag?: string | null }): Promise<ActionResult> {
   return runAction(async () => {
     await requireActionUser();
     await addItem(await getDb(), input, new Date());

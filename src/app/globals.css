@@ -1469,3 +1469,11 @@ button.os-base-cell:hover { background: var(--surface-2); }
 .osc.rows .osc-list li > .check { flex: none; margin-right: 1px; }
 .osc.rows .osc-t { flex: 1 1 auto; }
 .osc.rows .osc-test { margin-top: 0; }
+/* 하위 할 일 종류 표시 */
+.osc-tag { flex: none; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 700; color: var(--muted); background: color-mix(in srgb, var(--line) 55%, var(--surface)); white-space: nowrap; }
+.osc-tag.test { color: var(--red); background: color-mix(in srgb, var(--red) 11%, var(--surface)); }
+.osc.compact .osc-tag { padding: 0 4px; font-size: 10px; }
+.osc-add select { width: 86px; }
+/* 오늘 패널: 선 없이, 칩 아래로 한 칸 들여서 하위처럼 */
+.osc.rows .osc-list li { border-top: 0; padding: 5px 0; }
+.osc.rows { padding-left: 14px; }

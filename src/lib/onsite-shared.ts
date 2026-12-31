@@ -14,6 +14,8 @@ export type Person = { id: number; name: string };
 export type Lecture = { id: number; title: string; weekday: number; slot: Slot; startDate: string; endDate: string; staff: Person[] };
 export type Change = { id: number; lectureId: number; title: string; slot: Slot; date: string; user: Person; kind: 'off' | 'on'; note: string | null };
 /** 강의 하위 업무: task = 과제 배부 등 할 일, test = 그날 보는 시험. done = 누가 언제 체크했는지 */
-export type OnsiteItem = { id: number; kind: 'task' | 'test'; text: string; done: { by: string | null; at: string } | null };
+export type OnsiteItem = { id: number; kind: 'task' | 'test'; tag: string | null; text: string; done: { by: string | null; at: string } | null };
+/** 하위 할 일 종류(드롭다운) */
+export const ITEM_TAGS = ['배포', '검사', '문자', '출결', '단어 시험', '기타'] as const;
 export type DayLecture = { lectureId: number; title: string; slot: Slot; staff: (Person & { added: boolean; note?: string | null })[]; off: (Person & { note: string | null })[]; items: OnsiteItem[] };
 export type OnsiteDay = { date: string; lectures: DayLecture[] };

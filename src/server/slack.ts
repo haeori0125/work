@@ -936,7 +936,7 @@ async function morningMessage(ctx: SlackCtx, date?: string) {
     const tag = (n: string) => (mentionOf[n] ? `<@${mentionOf[n]}>` : n);
     const body = lectures.map((l) => {
       const head = `• \`${SLOT_INFO[l.slot].label}\` ${l.title.trim().replace(/점$/, '')} | ${l.staff.length ? l.staff.map((p) => tag(p.name)).join(', ') : '출근 없음'}`;
-      const sub = l.items.map((x) => `        ${x.done ? '✅' : '▫️'} ${x.kind === 'test' ? '*시험* ' : ''}${x.text}`);
+      const sub = l.items.map((x) => `        ${x.done ? '✅' : '▫️'} ${x.tag ? `*${x.tag}* ` : x.kind === 'test' ? '*단어 시험* ' : ''}${x.text}`);
       return [head, ...sub].join('\n');
     }).join('\n');
     const blocks = (msg as { blocks: Record<string, unknown>[] }).blocks;

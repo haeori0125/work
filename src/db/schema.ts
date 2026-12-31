@@ -255,6 +255,8 @@ export const onsiteItems = pgTable('onsite_items', {
   slot: text('slot', { enum: ['pm', 'eve'] }).notNull(),
   kind: text('kind', { enum: ['task', 'test'] }).notNull(),
   text: text('text').notNull(),
+  /** 종류 표시: 배포·검사·문자·출결·단어 시험·기타 */
+  tag: text('tag'),
   sort: integer('sort').notNull().default(0),
   doneBy: integer('done_by').references(() => users.id, { onDelete: 'set null' }),
   doneAt: ts('done_at'),
