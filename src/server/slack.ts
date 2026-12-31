@@ -936,7 +936,7 @@ async function morningMessage(ctx: SlackCtx, date?: string) {
     const tag = (n: string) => (mentionOf[n] ? `<@${mentionOf[n]}>` : n);
     const md = (text: string) => ({ type: 'section', text: { type: 'mrkdwn', text: text.slice(0, 2900) } });
     const lecBlocks = lectures.flatMap((l) => {
-      const head = `*${l.title.trim().replace(/점$/, '')}*  \`${SLOT_INFO[l.slot].label}\`\n${l.staff.length ? l.staff.map((p) => tag(p.name)).join('  ') : '출근 없음'}`;
+      const head = `*${l.title.trim().replace(/점$/, '')}*  |  ${l.staff.length ? l.staff.map((p) => tag(p.name)).join(' ') : '출근 없음'}`;
       const list = l.items.map((x) => {
         const kind = x.tag ?? (x.kind === 'test' ? '단어 시험' : '');
         const text = x.done ? `~${x.text}~` : x.text;
