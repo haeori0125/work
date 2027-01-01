@@ -912,12 +912,13 @@ export async function sendDailyDigest(ctx: SlackCtx): Promise<number> {
 }
 
 /** 아침 채널 목록(지금 상태). 오늘 할 일도 지난 업무도 없으면 count 0 */
-async function morningMessage(ctx: SlackCtx, date?: string) {
+async function morningMessage(ctx: SlackCtx, date?: string, asPost = false) {
   const today = kstDate(ctx.now);
   const day = date ?? today;
-  // 오늘이면 지난 업무도, 다른 날이면 그날 할 일만
-  const [items, past, onsiteDay] = await Promise.all([getTodayOccurrences(ctx.db, day), day === today ? getPastOccurrences(ctx.db, today) : Promise.resolve([]),
-    day === today ? getOnsiteDays(ctx.db, day, day) : Promise.resolve([])]);
+  // 오늘(또는 그날 올린 아침 글을 다시 그릴 때)이면 지난 업무·현장 강의도, 다른 날이면 그날 할 일만
+  const full = asPost || day === today;
+  const [items, past, onsiteDay] = await Promise.all([getTodayOccurrences(ctx.db, day), full ? getPastOccurrences(ctx.db, day) : Promise.resolve([]),
+    full ? getOnsiteDays(ctx.db, day, day) : Promise.resolve([])]);
   const lectures = (onsiteDay[0]?.lectures ?? []).filter((l) => l.staff.length || l.items.length);
   const ids = [...new Set([...[...items, ...past].flatMap((o) => o.assignees.map((a) => a.id)), ...lectures.flatMap((l) => l.staff.map((p) => p.id))])];
   const rows = ids.length
@@ -925,7 +926,7 @@ async function morningMessage(ctx: SlackCtx, date?: string) {
     : [];
   const mentionOf: Record<string, string> = Object.fromEntries(rows.map((r) => [r.name, r.slack!]));
   const msg = buildMorningPost({
-    dateLabel: formatDateLabel(day), siteUrl: ctx.siteUrl, kind: day === today ? 'm' : `m@${day}`,
+    dateLabel: formatDateLabel(day), siteUrl: ctx.siteUrl, kind: asPost || day === today ? `mp@${day}` : `m@${day}`,
     mentions: mentionOf,
     items: items.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), due: !!o.dueHere })),
     past: past.map((o) => itemOf(o, { who: o.assignees.map((a) => a.name), when: whenOf(o) })),
@@ -961,8 +962,9 @@ export async function sendMorningPost(ctx: SlackCtx, channel: string): Promise<n
 /** 오늘 아침 목록을 지금 상태로 다시 그린다(완료한 업무에 ✅) */
 export async function redrawMorningPost(ctx: SlackCtx): Promise<void> {
   const [p] = await ctx.db.select().from(slackPosts).where(eq(slackPosts.key, 'morning'));
-  if (!p || p.day !== kstDate(ctx.now)) return;
-  const { msg } = await morningMessage(ctx);
+  // 날짜가 지나도(예: 어제 글의 업무를 오늘 체크) 그 글은 그날 기준으로 다시 그린다
+  if (!p) return;
+  const { msg } = await morningMessage(ctx, p.day, true);
   const r = await ctx.slack.call('chat.update', { channel: p.channel, ts: p.ts, ...msg });
   if (!r.ok) console.warn(`[slack morning] 다시 그리지 못했어요: ${r.error}`);
 }
@@ -977,6 +979,7 @@ async function toggleListItem(p: Payload, value: string, done: boolean, ctx: Sla
     await setStatus(ctx.db, user.id, Number(id), key, done ? 'done' : 'todo', ctx.now);
     await syncSlackMessage(ctx, Number(id)); // 슬랙에서 만든 업무면 그 메시지도
     const msg = kind.startsWith('q:') ? await redrawMore(ctx, p.user.id, kind)
+      : kind.startsWith('mp@') ? (await morningMessage(ctx, kind.slice(3), true)).msg
       : kind.startsWith('m') ? (await morningMessage(ctx, kind.split('@')[1])).msg : (await digestMessage(ctx, user.id)).msg;
     if (!msg) return;
     if (p.response_url) await ctx.slack.respond(p.response_url, { replace_original: true, ...msg });

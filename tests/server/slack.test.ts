@@ -277,11 +277,13 @@ describe('slack /task', () => {
     const upd = calls.find((c) => c.method === 'chat.update')!;
     expect(upd.body).toMatchObject({ channel: 'CGEN', ts: '111.222' });
     expect(JSON.stringify(upd.body)).not.toContain('어제 못 한 것');
-    // 다음 날이 되면 예전 아침 글은 건드리지 않는다
+    // 다음 날 체크해도 예전 아침 글은 그날(12/23) 기준으로 다시 그린다
     calls = [];
     ctx.now = at('2026-12-24T01:00:00Z');
     await syncSlackMessage(ctx, past.id);
-    expect(calls.filter((c) => c.method === 'chat.update')).toEqual([]);
+    const next = calls.find((c) => c.method === 'chat.update')!;
+    expect(next.body).toMatchObject({ channel: 'CGEN', ts: '111.222' });
+    expect(JSON.stringify(next.body)).toContain('12/23');
   });
 
   it('puts today\'s onsite lectures (staff + sub-items) at the top of the morning post', async () => {
@@ -303,7 +305,7 @@ describe('slack /task', () => {
     // 버튼은 목록 아래 왼쪽 줄에, 업무 이름과 함께
     const firstButton = (blocks: B[]) => blocks.find((b) => b.type === 'actions' && b.elements?.some((e) => e.value))!.elements!.find((e) => e.value)!;
     const btn = firstButton((calls[0].body as { blocks: B[] }).blocks);
-    expect([btn.action_id, btn.value, btn.text.text]).toEqual(['occ_done:0', `m|${id}|2026-12-23`, '✓ 오늘 검수']);
+    expect([btn.action_id, btn.value, btn.text.text]).toEqual(['occ_done:0', `mp@2026-12-23|${id}|2026-12-23`, '✓ 오늘 검수']);
     const press = (action_id: string, value: string, user = 'UMEM') =>
       run(onInteraction({ type: 'block_actions', user: { id: user }, response_url: 'https://hooks.slack.com/a', actions: [{ action_id, value }] } as never, ctx));
     await press('occ_done', btn.value!);
