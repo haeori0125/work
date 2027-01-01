@@ -117,7 +117,9 @@ export async function listChanges(db: Db, from: string, to: string): Promise<Cha
 
 /** 날짜마다 열리는 강의와 실제 출근(담당 − 빠짐 + 추가) */
 /** 모든 현강(최러기 제외)에 기본으로 붙는 할 일. 묶음(set)마다 강의·날짜에 한 번씩 넣는다 */
-export const DEFAULT_SETS: { set: number; from: string; items: readonly { tag: string; text: string }[] }[] = [
+const isChoi = (title: string) => title.includes('최러기');
+/** only: 'choi'면 최러기 수업에만, 없으면 최러기를 뺀 모든 수업에 */
+export const DEFAULT_SETS: { set: number; from: string; only?: 'choi'; items: readonly { tag: string; text: string }[] }[] = [
   { set: 1, from: '2026-12-31', items: [
     { tag: '문자', text: '과제 안내' }, { tag: '문자', text: '결석생' }, { tag: '문자', text: '신규생' },
     { tag: '배포', text: '결석생 자료' }, { tag: '기타', text: '주차 등록' },
@@ -127,6 +129,8 @@ export const DEFAULT_SETS: { set: number; from: string; items: readonly { tag: s
   { set: 3, from: '2026-12-31', items: [{ tag: '출결', text: '엑셀' }, { tag: '출결', text: '조교실 사이트' }] },
   // OMR 스캔도 시험이 없는 첫 주는 빼고
   { set: 4, from: '2027-01-07', items: [{ tag: '검사', text: 'OMR 스캔' }] },
+  // 최러기 수업에는 결석생 자료만
+  { set: 5, from: '2026-12-31', only: 'choi', items: [{ tag: '배포', text: '결석생 자료' }] },
 ];
 /** 기본 할 일을 처음 넣을 때의 자리: 종류별(배포 → 시험 → 출결 → 문자 → 기타). 넣은 뒤에는 자유롭게 옮길 수 있다 */
 const TAG_ORDER = ['배포', '단어 시험', '모의고사', '검사', '출결', '문자'];
@@ -137,16 +141,15 @@ const tagRank = (tag: string | null, kind: string) => {
   return i >= 0 ? i : 50; // 직접 적은 종류는 문자와 기타 사이
 };
 const DEFAULTS_FROM = '2026-12-31';
-const wantsDefaults = (title: string) => !title.includes('최러기');
 
 /** 강의·날짜마다 기본 할 일을 한 번만 넣는다(지운 것은 다시 안 생김) */
-async function ensureDefaults(db: Db, pairs: { lectureId: number; date: string; slot: Slot }[]): Promise<void> {
+async function ensureDefaults(db: Db, pairs: { lectureId: number; date: string; slot: Slot; title: string }[]): Promise<void> {
   if (!pairs.length) return;
   const done = await db.select().from(onsiteDefaultsDone).where(inArray(onsiteDefaultsDone.lectureId, [...new Set(pairs.map((p) => p.lectureId))]));
   const have = new Set(done.map((d) => `${d.lectureId}|${d.date}|${d.set}`));
   const now = new Date();
   for (const p of pairs) for (const g of DEFAULT_SETS) {
-    if (p.date < g.from || have.has(`${p.lectureId}|${p.date}|${g.set}`)) continue;
+    if (p.date < g.from || (g.only === 'choi') !== isChoi(p.title) || have.has(`${p.lectureId}|${p.date}|${g.set}`)) continue;
     const got = await db.insert(onsiteDefaultsDone).values({ lectureId: p.lectureId, date: p.date, set: g.set }).onConflictDoNothing().returning();
     if (!got.length) continue; // 다른 요청이 먼저 넣음
     await db.insert(onsiteItems).values(g.items.map(({ tag, text }, i) => ({
@@ -157,10 +160,10 @@ async function ensureDefaults(db: Db, pairs: { lectureId: number; date: string; 
 
 export async function getOnsiteDays(db: Db, from: string, to: string): Promise<OnsiteDay[]> {
   const [lectures, changes] = await Promise.all([listLectures(db, from, to), listChanges(db, from, to)]);
-  const pairs: { lectureId: number; date: string; slot: Slot }[] = [];
+  const pairs: { lectureId: number; date: string; slot: Slot; title: string }[] = [];
   for (let d = from < DEFAULTS_FROM ? DEFAULTS_FROM : from; d <= to; d = addDays(d, 1)) {
     const wd = kstWeekday(d);
-    for (const l of lectures) if (l.weekday === wd && l.startDate <= d && d <= l.endDate && wantsDefaults(l.title)) pairs.push({ lectureId: l.id, date: d, slot: l.slot });
+    for (const l of lectures) if (l.weekday === wd && l.startDate <= d && d <= l.endDate) pairs.push({ lectureId: l.id, date: d, slot: l.slot, title: l.title });
   }
   await ensureDefaults(db, pairs);
   const items = await listItems(db, from, to);

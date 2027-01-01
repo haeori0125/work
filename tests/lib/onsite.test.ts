@@ -111,6 +111,7 @@ describe('onsite lecture sub-items (과제·시험)', () => {
     const gn = d.lectures.find((l) => l.title === '강남')!, ch = d.lectures.find((l) => l.title === '최러기 고2')!;
     expect(gn.items.filter((x) => x.tag === '문자').map((x) => x.text)).toEqual(['과제 안내', '결석생', '신규생', '성취도']);
     expect(ch.items.some((x) => x.tag === '문자')).toBe(false);
+    expect(ch.items.filter((x) => x.text === '결석생 자료').length).toBe(1); // 최러기는 결석생 자료만
     // 지운 기본 할 일은 다시 생기지 않는다
     await deleteItem(db, gn.items.find((x) => x.text === '신규생')!.id);
     [d] = await getOnsiteDays(db, '2027-01-14', '2027-01-14');
