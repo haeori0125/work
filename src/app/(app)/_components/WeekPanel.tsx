@@ -48,7 +48,7 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
   const [filter, setFilter] = useState(savedFilter);
   const keep = (o: OccurrenceView) => matchesWeekFilter(o.assignees, filter);
   const goals = allGoals.filter(keep);
-  const days = allDays.map((d) => ({ ...d, items: d.items.filter(keep) }));
+  const days = allDays.map((d) => ({ ...d, items: d.items.filter(keep), onsite: d.onsite?.filter((l) => matchesWeekFilter(l.staff.map((p) => p.name), filter)) }));
   const [, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<OccurrenceView | null>(null);
@@ -107,7 +107,7 @@ export function WeekPanel({ rangeLabel, rangeShort, prevWeek, nextWeek, isThisWe
                   <span className="d">{d.dayNum}</span><span className="w">{d.weekday}</span>
                   <span className="c">{d.items.length ? `${done}/${d.items.length}` : ''}</span>
                 </div>
-                {d.onsite && <MyOnsite date={d.date} lectures={d.onsite} compact />}
+                {d.onsite && <MyOnsite date={d.date} lectures={d.onsite} compact me={me} />}
                 {d.items.length === 0 ? (d.onsite?.length ? null : <div className="empty-day">업무 없음</div>) : (
                   <ul className="items">
                     {d.items.map((o) => (

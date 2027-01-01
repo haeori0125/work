@@ -56,7 +56,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
   const days = Object.entries(week).map(([date, items]) => ({
     date, dayNum: Number(date.slice(8)), weekday: WD[kstWeekday(date)],
     isToday: date === today, isPast: date < today, isSun: kstWeekday(date) === 6, items: v(items),
-    onsite: mineOn(date),
+    // 위클리는 담당 필터를 따른다(전체면 모든 현강, 사람을 고르면 그 사람이 출근하는 현강)
+    onsite: (weekOnsite.find((o) => o.date === date)?.lectures ?? []).filter((l) => l.items.length > 0),
   }));
   const end = addDays(start, 6);
   const endLabel = start.slice(5, 7) === end.slice(5, 7) ? `${Number(end.slice(8))}일` : md(end);

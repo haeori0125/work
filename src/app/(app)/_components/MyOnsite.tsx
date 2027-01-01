@@ -9,7 +9,7 @@ import { OnsiteChecklist } from './OnsiteChecklist';
  * 홈(오늘·위클리): 그날 내가 출근하는 현장 강의와 그 아래 할 일.
  * 강의 칩만 보이고, 누르면 할 일이 펼쳐진다.
  */
-export function MyOnsite({ date, lectures, compact = false }: { date: string; lectures: DayLecture[]; compact?: boolean }) {
+export function MyOnsite({ date, lectures, compact = false, me }: { date: string; lectures: DayLecture[]; compact?: boolean; me?: { id: number; role: string } }) {
   const [open, setOpen] = useState<number | null>(null);
   if (!lectures.length) return null;
   return (
@@ -41,7 +41,7 @@ export function MyOnsite({ date, lectures, compact = false }: { date: string; le
               )}
             {/* 펼칠 때도 접을 때도 부드럽게(높이 0 ↔ 내용 높이) */}
             <div className="mo-body" aria-hidden={!isOpen} inert={!isOpen}>
-              <div><OnsiteChecklist date={date} slot={l.slot} items={l.items} canCheck compact={compact} canAdd rows={!compact} /></div>
+              <div><OnsiteChecklist date={date} slot={l.slot} items={l.items} canCheck={!me || me.role === 'admin' || l.staff.some((p) => p.id === me.id)} compact={compact} canAdd rows={!compact} /></div>
             </div>
           </div>
         );
