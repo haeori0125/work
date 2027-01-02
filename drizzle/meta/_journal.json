@@ -232,6 +232,13 @@
       "when": 1798689448213,
       "tag": "0032_onsite_items_sort",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798689449213,
+      "tag": "0033_clear_slack_note",
+      "breakpoints": true
     }
   ]
 }

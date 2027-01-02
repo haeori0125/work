@@ -453,7 +453,7 @@ export async function applyOnsite(ctx: SlackCtx, slackUser: string, value: strin
   const lines: string[] = [];
   for (const op of ops) {
     try {
-      await setChange(ctx.db, user.id, { lectureId: op.l, date: op.d, userId: op.u, kind: op.k, note: 'Slack' }, ctx.now);
+      await setChange(ctx.db, user.id, { lectureId: op.l, date: op.d, userId: op.u, kind: op.k }, ctx.now);
       lines.push(`✅ ${formatDateLabel(op.d)} ${nameOf(op.u)} ${op.w ? '출근' : '빠짐'}`);
     } catch (e) {
       lines.push(`⚠️ ${formatDateLabel(op.d)} ${nameOf(op.u)}: ${e instanceof Error ? e.message : '못 바꿨어요'}`);
